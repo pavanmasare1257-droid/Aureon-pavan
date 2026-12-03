@@ -151,6 +151,16 @@ public class AureonActionsPlugin extends Plugin {
     @PluginMethod
     public void callDiag(PluginCall call) { call.resolve(callDiagState()); }
 
+    /** Listens 9 seconds like the ring-time "pickup / decline" listener does and reports what it heard and would have done. */
+    @PluginMethod
+    public void callListenTest(final PluginCall call) {
+        AureonCallAnnouncer.testListen(getContext(), new AureonCallAnnouncer.ListenTestResult() {
+            @Override public void done(org.json.JSONObject r) {
+                try { call.resolve(new JSObject(r.toString())); } catch (Exception e) { call.resolve(new JSObject()); }
+            }
+        });
+    }
+
     @PluginMethod
     public void callTest(final PluginCall call) {
         AureonCallAnnouncer.testAnnounce(getContext());

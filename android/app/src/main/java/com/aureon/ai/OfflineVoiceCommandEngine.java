@@ -100,6 +100,11 @@ public final class OfflineVoiceCommandEngine {
         return false;
     }
     /** True for "answer the call" phrases ("pickup", "utha lo", "answer call"...). Used by the ring-time listener. */
+    /** Same as isAnswerCommand but without needing a ringing call: used by the "Test pickup / decline listening" button. */
+    static boolean isAnswerPhrase(String raw) {
+        String lower = raw == null ? "" : raw.toLowerCase(java.util.Locale.ROOT).trim();
+        return !lower.isEmpty() && isLoosePickup(lower, false);
+    }
     static boolean isAnswerCommand(String raw) {
         String lower = raw == null ? "" : raw.toLowerCase(java.util.Locale.ROOT).trim();
         if (lower.isEmpty()) return false;
@@ -111,16 +116,18 @@ public final class OfflineVoiceCommandEngine {
 
     /** Short phrases like "pickup", "pick up", "phone uthao", "haan utha lo", "answer" count as "answer the call"
      *  — but ONLY while a call is really ringing, so normal chat ("pickup truck") never triggers it. */
-    private static boolean isLoosePickup(String lower) {
-        if (!AureonCallAnnouncer.isRinging()) return false;
+    private static boolean isLoosePickup(String lower) { return isLoosePickup(lower, true); }
+    private static boolean isLoosePickup(String lower, boolean requireRinging) {
+        if (requireRinging && !AureonCallAnnouncer.isRinging()) return false;
         String t = lower.replaceAll("[^\\p{L}\\p{N} ]", " ").trim().replaceAll("\\s+", " ");
         if (t.isEmpty() || t.split(" ").length > 5) return false;
         return containsAny(t, "pickup", "pick up", "picup", "uthao", "utha lo", "utha do", "utha le", "uthalo",
                 "answer", "receive", "recieve", "attend", "haan bolo", "उठाओ", "उठा लो", "उठा दो", "रिसीव", "पिकअप", "पिक अप");
     }
     /** "decline", "reject", "cut", "kat", "kaat do", "call kaat do", "mat uthao"... - ONLY while a call is really ringing. */
-    static boolean isDeclineCommand(String raw) {
-        if (!AureonCallAnnouncer.isRinging()) return false;
+    static boolean isDeclineCommand(String raw) { return isDeclineCommand(raw, true); }
+    static boolean isDeclineCommand(String raw, boolean requireRinging) {
+        if (requireRinging && !AureonCallAnnouncer.isRinging()) return false;
         String t = (raw == null ? "" : raw.toLowerCase(Locale.ROOT)).replaceAll("[^\\p{L}\\p{N} ]", " ").trim().replaceAll("\\s+", " ");
         if (t.isEmpty()) return false;
         String[] w = t.split(" ");

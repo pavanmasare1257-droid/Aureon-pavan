@@ -209,6 +209,16 @@ public class AureonVoiceInteractionService extends VoiceInteractionService {
         }
     }
 
+    /** Stops the background wake-word recognizer immediately; it resumes by itself when the mic flag is cleared. */
+    static void releaseMicNow() {
+        final AureonVoiceInteractionService s = instance;
+        if (s == null) return;
+        s.handler.post(new Runnable() { @Override public void run() {
+            s.stopWakeWordListening();
+            if (s.listeningEnabled) s.waitForSessionEndThenResume();
+        } });
+    }
+
     private void scheduleRestart() {
         if (!listeningEnabled) return;
         if (AureonMicCoordinator.isSessionActive()) {

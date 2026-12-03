@@ -34,6 +34,8 @@ public class AureonCallListenerService extends Service {
     private static final int NOTIFICATION_ID = 4821;
 
     private BroadcastReceiver phoneStateReceiver;
+    /** true when Android accepted the microphone foreground type: only then may the ring-time "pickup / decline" listener use the mic in the background. */
+    static volatile boolean micForeground = false;
 
     @Override
     public void onCreate() {
@@ -65,9 +67,11 @@ public class AureonCallListenerService extends Service {
                 if (Build.VERSION.SDK_INT >= 34) types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE;
                 startForeground(NOTIFICATION_ID, n, types);
                 started = true;
+                micForeground = true;
             } catch (Throwable ignored) { /* e.g. restarted from background: fall back below */ }
         }
         if (!started) {
+            micForeground = false;
             try {
                 if (Build.VERSION.SDK_INT >= 34) startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
                 else startForeground(NOTIFICATION_ID, n);

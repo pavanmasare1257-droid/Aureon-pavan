@@ -46,6 +46,8 @@ final class AureonCallAnnouncer {
     private static final long NO_NUMBER_WAIT_MS = 900;   // fast name: the numbered broadcast usually follows within a second; a late one still replaces the generic line (QUEUE_FLUSH)
     private static final android.os.Handler MAIN = new android.os.Handler(android.os.Looper.getMainLooper());
     private static volatile boolean ringing = false;
+    private static volatile Runnable screenDone;      // lets the screening service release the call once the name has been spoken
+    private static volatile long screenStartMs = 0;    // when Android handed us the call: used to measure how long the name takes
     private static volatile String lastSpokenKey = "";
     private static volatile long lastSpokenAt = 0;
     private static Runnable pendingGeneric;
@@ -71,6 +73,7 @@ final class AureonCallAnnouncer {
             }
             return;
         }
+        beginRing(context.getApplicationContext());
         ringing = true;
 
         // Needs READ_CALL_LOG on Android 9+ for this extra to be filled.
@@ -104,21 +107,34 @@ final class AureonCallAnnouncer {
         saveDiag(app, true, name != null, false);
         if (AureonAwayMode.isActive(app)) { AureonAwayMode.onRinging(app, number, name == null ? "" : name); return; }   // away mode: Ava takes the call
         String announcement = name != null
-                ? (name + " is calling")
+                ? callLine(name)
                 : ("Incoming call from " + spellNumber(number));
         announceOnce(app, callKey(digits, number), announcement);
     }
 
+    private static void fireScreenDone() {
+        Runnable r = screenDone; screenDone = null;
+        if (r != null) { try { r.run(); } catch (Throwable ignored) { } }
+    }
+    private static void noteLatency(Context c) {
+        long st = screenStartMs;
+        if (st > 0) { screenStartMs = 0; dp(c).edit().putLong("lat", System.currentTimeMillis() - st).apply(); }
+    }
+
     /** Speak once per (ring, caller): the static receiver AND the service receiver both fire for one ring. */
-    private static synchronized void announceOnce(Context app, String key, String text) {
+    private static synchronized boolean announceOnce(Context app, String key, String text) {
         long now = System.currentTimeMillis();
-        if (key.equals(lastSpokenKey) && now - lastSpokenAt < 8000) return;
-        if ("generic".equals(key) && !lastSpokenKey.isEmpty() && now - lastSpokenAt < 12000) return;   // the name was already said
+        if (key.equals(lastSpokenKey) && now - lastSpokenAt < 8000) return false;
+        if ("generic".equals(key) && !lastSpokenKey.isEmpty() && now - lastSpokenAt < 12000) return false;   // the name was already said
         lastSpokenKey = key;
         lastSpokenAt = now;
         if (!"generic".equals(key) && !"private".equals(key)) AureonRepeatCaller.onRing(app, key);   // 3rd call from the same number in 10 min = loud ring
         speak(app, text);
+        return true;
     }
+
+    /** "Rahul, Rahul is calling": the name is the very first word (so it is heard even over a ringtone) and it is said twice. */
+    private static String callLine(String name) { return name + ", " + name + " is calling"; }
 
     /** Same caller = same key, whether the number arrives as +91 98765 43210, 098765 43210 or 9876543210 (last 10 digits). */
     private static String callKey(String digits, String raw) {
@@ -224,11 +240,12 @@ final class AureonCallAnnouncer {
                     try { sharedEngine.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()); } catch (Throwable ignored) { }
                     final Context app = appContext.getApplicationContext();
                     sharedEngine.setOnUtteranceProgressListener(new UtteranceProgressListener() {
-                        @Override public void onStart(String utteranceId) { markSpoke(app); }
-                        @Override public void onError(String utteranceId) { releaseAudio(app); }
+                        @Override public void onStart(String utteranceId) { markSpoke(app); noteLatency(app); }
+                        @Override public void onStop(String utteranceId, boolean interrupted) { if ("aureon_call_announce".equals(utteranceId)) fireScreenDone(); }
+                        @Override public void onError(String utteranceId) { releaseAudio(app); if ("aureon_call_announce".equals(utteranceId)) { fireScreenDone(); startAnswerListening(app); } }
                         @Override public void onDone(String utteranceId) {
                             releaseAudio(app);
-                            if ("aureon_call_announce".equals(utteranceId)) startAnswerListening(app);
+                            if ("aureon_call_announce".equals(utteranceId)) { fireScreenDone(); startAnswerListening(app); }
                         }
                     });
                 }
@@ -236,17 +253,44 @@ final class AureonCallAnnouncer {
         }
     }
 
-    // ---- Hands-free answer: right after the caller is announced, listen for "pickup" / "utha lo" for ~15 seconds.
-    // (Before, Aureon only spoke the name and never listened, so "pickup" without "Hey Aureon" did nothing.)
+    // ---- Hands-free answer / decline while the phone rings ("pickup", "utha lo", "decline", "kat") ----
+    // Rules that make it dependable:
+    //  * it does NOT wait for the name announcement to finish (that used to be the only trigger, so a silent or failed
+    //    announcement meant no listening at all): a fallback starts it a few seconds after the ring begins;
+    //  * it keeps listening for the whole ring (up to 45 s) instead of 5 quick tries;
+    //  * it takes the microphone away from the background wake-word recognizer (Android lets only one own it);
+    //  * what happened is written down (started / heard / action / error) and shown in Settings > Away mode > Caller voice check.
     private static SpeechRecognizer answerRecognizer;
-    private static int answerTries = 0;
+    private static volatile boolean listening = false;
+    private static long listenStartedAt = 0;
+    private static int listenTry = 0;
+    private static boolean micHeld = false;
+    private static final long LISTEN_MAX_MS = 45000;
+
+    private static void holdMic() { if (!micHeld) { micHeld = true; AureonMicCoordinator.setSessionActive(true); } }
+    private static void releaseMic() { if (micHeld) { micHeld = false; AureonMicCoordinator.setSessionActive(false); } }
+    private static void setL(Context c, String key, String v) { dp(c).edit().putString(key, v).apply(); }
+    private static void setLBool(Context c, String key, boolean v) { dp(c).edit().putBoolean(key, v).apply(); }
+
+    /** A new ring begins: clear the last listening record and make sure listening starts even if the announcement never finishes. */
+    private static void beginRing(final Context app) {
+        if (ringing) return;
+        dp(app).edit().putBoolean("lStarted", false).putString("lHeard", "").putString("lAct", "").putInt("lErr", 0).putLong("lat", 0).apply();
+        MAIN.postDelayed(new Runnable() { @Override public void run() { if (ringing && !listening) startAnswerListening(app); } }, 4500);
+    }
 
     static void startAnswerListening(final Context app) {
         if (AureonAwayMode.isActive(app)) return;
-        MAIN.post(new Runnable() { @Override public void run() { answerTries = 0; listenOnce(app); } });
+        MAIN.post(new Runnable() { @Override public void run() {
+            if (!ringing || listening) return;
+            listening = true; listenStartedAt = System.currentTimeMillis(); listenTry = 0;
+            holdMic();
+            setLBool(app, "lStarted", true);
+            listenOnce(app);
+        } });
     }
 
-    private static void stopAnswerListening() {
+    private static void killRecognizer() {
         if (answerRecognizer != null) {
             try { answerRecognizer.cancel(); } catch (Throwable ignored) { }
             try { answerRecognizer.destroy(); } catch (Throwable ignored) { }
@@ -254,15 +298,22 @@ final class AureonCallAnnouncer {
         }
     }
 
+    private static void stopAnswerListening() {
+        listening = false;
+        killRecognizer();
+        releaseMic();
+    }
+
     private static void listenOnce(final Context app) {
-        if (!ringing || answerTries >= 5) { stopAnswerListening(); return; }
-        if (ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return;
-        if (!SpeechRecognizer.isRecognitionAvailable(app)) return;
-        answerTries++;
-        stopAnswerListening();
+        if (!ringing || !listening || System.currentTimeMillis() - listenStartedAt > LISTEN_MAX_MS) { stopAnswerListening(); return; }
+        if (ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { dp(app).edit().putInt("lErr", -1).apply(); stopAnswerListening(); return; }
+        if (!SpeechRecognizer.isRecognitionAvailable(app)) { dp(app).edit().putInt("lErr", -2).apply(); stopAnswerListening(); return; }
+        listenTry++;
+        killRecognizer();
         try {
-            boolean onDevice = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
-                    && SpeechRecognizer.isOnDeviceRecognitionAvailable(app);
+            // try 1-2: the phone's offline recognizer (fast); later tries alternate with the online one. Languages alternate English / Hindi.
+            boolean offline = listenTry <= 2 || listenTry % 2 == 1;
+            boolean onDevice = offline && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(app);
             answerRecognizer = onDevice ? SpeechRecognizer.createOnDeviceSpeechRecognizer(app) : SpeechRecognizer.createSpeechRecognizer(app);
             answerRecognizer.setRecognitionListener(new RecognitionListener() {
                 @Override public void onReadyForSpeech(Bundle params) {}
@@ -271,48 +322,131 @@ final class AureonCallAnnouncer {
                 @Override public void onBufferReceived(byte[] buffer) {}
                 @Override public void onEndOfSpeech() {}
                 @Override public void onEvent(int eventType, Bundle params) {}
-                @Override public void onError(int error) { retryListen(app); }
+                @Override public void onError(int error) {
+                    dp(app).edit().putInt("lErr", error).apply();
+                    if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) { stopAnswerListening(); return; }
+                    // 8 = another app / the wake-word listener still holds the mic: wait a little longer; 6, 7 = silence: go again at once
+                    long delay = error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ? 800 : (error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT || error == SpeechRecognizer.ERROR_NO_MATCH ? 120 : 500);
+                    retryListen(app, delay);
+                }
                 @Override public void onPartialResults(Bundle partial) { checkHeard(app, partial, false); }
-                @Override public void onResults(Bundle results) { if (!checkHeard(app, results, true)) retryListen(app); }
+                @Override public void onResults(Bundle results) { if (!checkHeard(app, results, true)) retryListen(app, 120); }
             });
             Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
             i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, listenTry % 2 == 1 ? "en-IN" : "hi-IN");
             i.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, app.getPackageName());
             i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
-            i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
+            if (offline) i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
             i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3);
             answerRecognizer.startListening(i);
         } catch (Throwable t) {
-            stopAnswerListening();
+            dp(app).edit().putInt("lErr", -3).apply();
+            retryListen(app, 600);
         }
     }
 
-    private static void retryListen(final Context app) {
-        MAIN.postDelayed(new Runnable() { @Override public void run() { listenOnce(app); } }, 350);
+    private static void retryListen(final Context app, long delayMs) {
+        MAIN.postDelayed(new Runnable() { @Override public void run() { listenOnce(app); } }, delayMs);
     }
 
-    /** true if the user said "pickup" (or similar) and the call is being answered */
+    /** true if the user said "pickup" / "decline" (or similar) and we acted on it */
     private static boolean checkHeard(final Context app, Bundle b, boolean isFinal) {
-        if (!ringing || b == null) return false;
+        if (!ringing || !listening || b == null) return false;
         ArrayList<String> list = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-        if (list == null) return false;
-        for (String heard : list) {
-            if (heard != null && OfflineVoiceCommandEngine.isDeclineCommand(heard)) {
+        if (list == null || list.isEmpty()) return false;
+        if (list.get(0) != null) setL(app, "lHeard", list.get(0).length() > 60 ? list.get(0).substring(0, 60) : list.get(0));
+        for (final String heard : list) {
+            if (heard == null) continue;
+            if (OfflineVoiceCommandEngine.isDeclineCommand(heard)) {
                 stopAnswerListening();
-                declineRingingCall(app);
+                setL(app, "lAct", "declining");
+                if (declineRingingCall(app)) { setL(app, "lAct", "declined"); return true; }
+                // endCall() refused (some phones): try the on-screen Decline button through Accessibility
+                OfflineVoiceCommandEngine.handle(app, heard, new OfflineVoiceCommandEngine.Result() {
+                    @Override public void onHandled(String message) {
+                        boolean ok = message != null && message.startsWith("Declining");
+                        setL(app, "lAct", ok ? "declined (screen button)" : "decline FAILED: " + message);
+                        if (!ok && message != null) speakPlain(app, message);
+                    }
+                });
                 return true;
             }
-            if (heard == null || !OfflineVoiceCommandEngine.isAnswerCommand(heard)) continue;
+            if (!OfflineVoiceCommandEngine.isAnswerCommand(heard)) continue;
             stopAnswerListening();
+            setL(app, "lAct", "answering");
             OfflineVoiceCommandEngine.handle(app, heard, new OfflineVoiceCommandEngine.Result() {
                 @Override public void onHandled(String message) {
+                    boolean ok = message != null && message.startsWith("Answering");
+                    setL(app, "lAct", ok ? "answered" : "answer FAILED: " + message);
                     // say something only when answering was NOT possible (permission missing etc.)
-                    if (message != null && !message.startsWith("Answering")) speakPlain(app, message);
+                    if (!ok && message != null) speakPlain(app, message);
                 }
             });
             return true;
         }
         return false;
+    }
+
+    /** Settings > "Test pickup / decline listening": listens 9 seconds with the same recognizer and says what it would have done. */
+    interface ListenTestResult { void done(org.json.JSONObject result); }
+    static void testListen(final Context app, final ListenTestResult cb) {
+        MAIN.post(new Runnable() { @Override public void run() {
+            final org.json.JSONObject res = new org.json.JSONObject();
+            try {
+                res.put("micSvc", AureonCallListenerService.micForeground);
+                if (ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { res.put("error", -1); cb.done(res); return; }
+                if (!SpeechRecognizer.isRecognitionAvailable(app)) { res.put("error", -2); cb.done(res); return; }
+            } catch (Exception ignored) { }
+            stopAnswerListening();
+            holdMic();
+            final boolean[] finished = {false};
+            final SpeechRecognizer[] rec = {null};
+            final String[] heard = {""};
+            final int[] err = {0};
+            final Runnable finish = new Runnable() { @Override public void run() {
+                if (finished[0]) return;
+                finished[0] = true;
+                try { if (rec[0] != null) { rec[0].cancel(); rec[0].destroy(); } } catch (Throwable ignored) { }
+                releaseMic();
+                try {
+                    res.put("heard", heard[0]); res.put("error", err[0]);
+                    res.put("wouldAnswer", OfflineVoiceCommandEngine.isAnswerPhrase(heard[0]));
+                    res.put("wouldDecline", OfflineVoiceCommandEngine.isDeclineCommand(heard[0], false));
+                } catch (Exception ignored) { }
+                cb.done(res);
+            } };
+            try {
+                boolean onDevice = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(app);
+                rec[0] = onDevice ? SpeechRecognizer.createOnDeviceSpeechRecognizer(app) : SpeechRecognizer.createSpeechRecognizer(app);
+                rec[0].setRecognitionListener(new RecognitionListener() {
+                    @Override public void onReadyForSpeech(Bundle params) {}
+                    @Override public void onBeginningOfSpeech() {}
+                    @Override public void onRmsChanged(float rmsdB) {}
+                    @Override public void onBufferReceived(byte[] buffer) {}
+                    @Override public void onEndOfSpeech() {}
+                    @Override public void onEvent(int eventType, Bundle params) {}
+                    @Override public void onError(int error) { err[0] = error; MAIN.post(finish); }
+                    @Override public void onPartialResults(Bundle partial) {
+                        ArrayList<String> l = partial == null ? null : partial.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                        if (l != null && !l.isEmpty() && l.get(0) != null) heard[0] = l.get(0);
+                    }
+                    @Override public void onResults(Bundle results) {
+                        ArrayList<String> l = results == null ? null : results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                        if (l != null && !l.isEmpty() && l.get(0) != null) heard[0] = l.get(0);
+                        MAIN.post(finish);
+                    }
+                });
+                Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN");
+                i.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, app.getPackageName());
+                i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+                i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3);
+                rec[0].startListening(i);
+                MAIN.postDelayed(finish, 9000);
+            } catch (Throwable t) { err[0] = -3; MAIN.post(finish); }
+        } });
     }
 
     private static void speakPlain(Context appContext, String text) {
@@ -339,9 +473,9 @@ final class AureonCallAnnouncer {
             applyAvaVoice(fallback[0], "en");
             try { fallback[0].setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()); } catch (Throwable ignored) { }
             fallback[0].setOnUtteranceProgressListener(new UtteranceProgressListener() {
-                @Override public void onStart(String utteranceId) { markSpoke(appContext); }
-                @Override public void onDone(String utteranceId) { releaseAudio(appContext); shutdownQuietly(); startAnswerListening(appContext.getApplicationContext()); }
-                @Override public void onError(String utteranceId) { releaseAudio(appContext); shutdownQuietly(); }
+                @Override public void onStart(String utteranceId) { markSpoke(appContext); noteLatency(appContext); }
+                @Override public void onDone(String utteranceId) { releaseAudio(appContext); shutdownQuietly(); fireScreenDone(); startAnswerListening(appContext.getApplicationContext()); }
+                @Override public void onError(String utteranceId) { releaseAudio(appContext); shutdownQuietly(); fireScreenDone(); startAnswerListening(appContext.getApplicationContext()); }
                 private void shutdownQuietly() {
                     if (fallback[0] != null) {
                         try { fallback[0].shutdown(); } catch (Exception ignored) {}
@@ -355,17 +489,26 @@ final class AureonCallAnnouncer {
 
 
     /** Called by AureonCallScreeningService the moment Android announces an incoming call (with the number). */
-    static void onScreenedCall(final Context app, String number) {
+    static void onScreenedCall(final Context app, String number) { onScreenedCall(app, number, null); }
+
+    /** Returns true when the name is being spoken and "onDone" will run when it is finished; false = nothing to wait for, let the call through now. */
+    static boolean onScreenedCall(final Context app, String number, Runnable onDone) {
+        screenStartMs = System.currentTimeMillis();
+        warmUp(app);
         final String num = number == null ? "" : number.trim();
         final String digits = num.replaceAll("[^0-9]", "");
         final String name = digits.isEmpty() ? null : lookupContactName(app, num);
         saveDiag(app, !digits.isEmpty(), name != null, digits.isEmpty());
+        beginRing(app);
         ringing = true;                                           // the pickup / decline listener needs this
         MAIN.postDelayed(new Runnable() { @Override public void run() { ringing = false; } }, 60000);   // safety if the IDLE broadcast never comes
-        if (AureonAwayMode.isActive(app)) { AureonAwayMode.onRinging(app, num, name == null ? "" : name); return; }
-        String line = name != null ? (name + " is calling")
+        if (AureonAwayMode.isActive(app)) { AureonAwayMode.onRinging(app, num, name == null ? "" : name); return false; }
+        String line = name != null ? callLine(name)
                 : (digits.isEmpty() ? "Unknown number is calling" : ("Incoming call from " + spellNumber(num)));
-        announceOnce(app, digits.isEmpty() ? "private" : callKey(digits, num), line);
+        screenDone = onDone;
+        boolean spoke = announceOnce(app, digits.isEmpty() ? "private" : callKey(digits, num), line);
+        if (!spoke) { screenDone = null; return false; }
+        return onDone != null;
     }
 
     /** "decline" / "kat": rejects the ringing call (needs the Phone permission that also lets Ava answer). */
@@ -448,6 +591,9 @@ final class AureonCallAnnouncer {
             o.put("at", p.getLong("at", 0)); o.put("numberSeen", p.getBoolean("numberSeen", false)); o.put("nameFound", p.getBoolean("nameFound", false));
             o.put("generic", p.getBoolean("generic", false)); o.put("spoke", p.getBoolean("spoke", false)); o.put("note", p.getString("note", ""));
             o.put("test", p.getBoolean("test", false));
+            o.put("lStarted", p.getBoolean("lStarted", false)); o.put("lHeard", p.getString("lHeard", "")); o.put("lAct", p.getString("lAct", "")); o.put("lErr", p.getInt("lErr", 0));
+            o.put("micSvc", AureonCallListenerService.micForeground);
+            o.put("lat", p.getLong("lat", 0));
             o.put("ttsReady", sharedEngineReady);
             AudioManager am = (AudioManager) c.getApplicationContext().getSystemService(Context.AUDIO_SERVICE);
             if (am != null) {

@@ -22,6 +22,9 @@ public class AureonMicCoordinator {
 
     public static void setSessionActive(boolean active) {
         sessionActive = active;
+        // The wake-word poller keeps a SpeechRecognizer open between restarts; Android lets only one own the mic,
+        // so a conversation (or a ringing call's "pickup / decline" listener) must make it let go right now.
+        if (active) { try { AureonVoiceInteractionService.releaseMicNow(); } catch (Throwable ignored) { } }
     }
 
     public static boolean isSessionActive() {

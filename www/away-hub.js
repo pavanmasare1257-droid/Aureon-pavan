@@ -262,6 +262,17 @@
         else { lines.push(E('Number received: ', 'Number mila: ') + yn(d.numberSeen) + '  |  ' + E('Contact found: ', 'Contact mila: ') + yn(d.nameFound) + '  |  ' + E('Voice started: ', 'Voice shuru hui: ') + yn(d.spoke)); }
         lines.push(E('Media volume: ', 'Media volume: ') + d.mediaVol + '/' + d.mediaMax + '  |  ' + E('Ringer: ', 'Ringer: ') + rm + '  |  ' + E('Do Not Disturb: ', 'Do Not Disturb: ') + (d.dnd ? E('on', 'on') : E('off', 'off')) + '  |  ' + E('Voice engine ready: ', 'Voice engine ready: ') + yn(d.ttsReady));
         if (d.note) lines.push(E('Note: ', 'Note: ') + d.note);
+        if (!d.test && d.lat) {
+          lines.push(E('Name started speaking ', 'Naam bolna shuru hua ') + d.lat + E(' ms after Android announced the call', ' ms me (Android ke call batane ke baad)'));
+          if (d.lat > 1200) lines.push(E('That is slow: the phone voice engine was asleep. Set battery to "Unrestricted" for Aureon and for "Speech Services by Google".', 'Ye slow hai: phone ka voice engine soya hua tha. Aureon aur "Speech Services by Google" ki battery "Unrestricted" karo.'));
+        }
+        if (!d.test && d.at) {
+          lines.push(E('Pickup/decline listening: started ', 'Pickup/decline sunna: shuru ') + yn(d.lStarted) + '  |  ' + E('heard: ', 'suna: ') + '"' + (d.lHeard || '') + '"  |  ' + E('action: ', 'action: ') + (d.lAct || '-') + '  |  ' + E('error: ', 'error: ') + (d.lErr || 0) + '  |  ' + E('mic service: ', 'mic service: ') + yn(d.micSvc));
+          if (!d.lStarted) lines.push(E('Listening did not start. Allow the Microphone permission, and open Aureon once after every phone restart (Android only allows the microphone in the background after that).', 'Sunna shuru nahi hua. Microphone permission allow karo, aur phone restart ke baad Aureon ek baar khol lo (tabhi Android background me mic deta hai).'));
+          else if (d.lErr === 8) lines.push(E('Another app was holding the microphone (error 8).', 'Koi aur app mic pakde thi (error 8).'));
+          else if (!d.lHeard && d.lStarted) lines.push(E('It listened but heard nothing. Press "Test pickup / decline listening" and speak close to the phone.', 'Usne suna par kuch nahi suna. "Test pickup / decline listening" dabao aur phone ke paas bolo.'));
+          if (d.lAct && /FAILED/.test(d.lAct)) lines.push(E('The command was heard but the phone refused to do it. Allow the Phone permission (Settings > Apps > Aureon > Permissions) and turn on Aureon in Accessibility.', 'Command suni par phone ne kiya nahi. Phone permission allow karo (Settings > Apps > Aureon > Permissions) aur Accessibility me Aureon on karo.'));
+        }
         if (d.test) lines.push(d.spoke ? E('The voice started. If you heard nothing: raise the media volume and turn off Do Not Disturb.', 'Voice shuru hui. Sunayi na de to media volume badhao aur Do Not Disturb band karo.')
           : E('The phone voice engine did not start. In phone Settings search "Text-to-speech", choose Google as the engine and install the voice data for your language.', 'Phone ka voice engine shuru nahi hua. Phone Settings me "Text-to-speech" search karo, Google engine chuno aur apni language ka voice data install karo.'));
         else if (d.at) {
@@ -277,6 +288,24 @@
         try { out.textContent = describe(await P.callTest(), E('Test result', 'Test result')); } catch (e) { out.textContent = 'Error: ' + String((e && e.message) || e); }
         b.disabled = false;
       }, true));
+      var ERR = { 1: 'network timeout', 2: 'network error', 3: 'audio error', 4: 'server error', 5: 'client error', 6: 'no speech heard', 7: 'speech not understood', 8: 'recognizer busy (another app uses the microphone)', 9: 'microphone permission missing', 10: 'too many requests', 11: 'server disconnected', 12: 'language not supported', 13: 'language not available offline', '-1': 'microphone permission missing', '-2': 'no speech recognizer on this phone', '-3': 'could not start' };
+      row4.appendChild(button(E('Test pickup / decline listening', 'Test pickup / decline listening'), async function (b) {
+        b.disabled = true; out.textContent = E('Say "pickup" or "kat" now (9 seconds)...', 'Ab "pickup" ya "kat" bolo (9 second)...');
+        try {
+          var r = await P.callListenTest(), ls = [E('Listening test', 'Listening test')];
+          ls.push(E('Heard: ', 'Suna: ') + '"' + (r.heard || '') + '"');
+          ls.push(E('Would answer: ', 'Call uthati: ') + yn(r.wouldAnswer) + '  |  ' + E('Would decline: ', 'Call katti: ') + yn(r.wouldDecline) + '  |  ' + E('Mic service: ', 'Mic service: ') + yn(r.micSvc));
+          if (r.error) ls.push(E('Error: ', 'Error: ') + r.error + ' (' + (ERR[String(r.error)] || '?') + ')');
+          if (r.error === 8) ls.push(E('Another app is holding the microphone. Close other voice apps and try again.', 'Koi aur app mic pakde hai. Dusre voice apps band karke dobara try karo.'));
+          else if (r.error === 12 || r.error === 13) ls.push(E('The phone has no offline speech pack for this language. Phone Settings > search "Offline speech recognition" and download English (India) and Hindi.', 'Phone me is language ka offline speech pack nahi hai. Phone Settings > "Offline speech recognition" search karo aur English (India) aur Hindi download karo.'));
+          else if (r.error === -1 || r.error === 9) ls.push(E('Allow the Microphone permission for Aureon.', 'Aureon ko Microphone permission do.'));
+          else if (!r.heard) ls.push(E('Nothing was recognised. Speak clearly close to the phone and check the offline speech packs.', 'Kuch samajh nahi aaya. Phone ke paas saaf bolo aur offline speech packs check karo.'));
+          else if (!r.wouldAnswer && !r.wouldDecline) ls.push(E('It heard you but the words are not a pickup/decline command. Try "pickup" or "kat".', 'Suna par ye pickup/decline command nahi hai. "pickup" ya "kat" bolo.'));
+          else ls.push(E('Listening works. If a real call still does not react, open Aureon once after the phone restarted (mic service must be yes).', 'Listening theek hai. Asli call par phir bhi na chale to phone restart ke baad Aureon ek baar kholo (mic service yes hona chahiye).'));
+          out.textContent = ls.join('\n');
+        } catch (e) { out.textContent = 'Error: ' + String((e && e.message) || e); }
+        b.disabled = false;
+      }));
       row4.appendChild(button(E('Show last real call', 'Last asli call dikhao'), async function () {
         try { var d = await P.callDiag(); out.textContent = d.at && !d.test ? describe(d, E('Last real call: ', 'Last asli call: ') + new Date(d.at).toLocaleString()) : E('No real call has been recorded yet. Call this phone once and press this again.', 'Abhi koi asli call record nahi hui. Is phone par ek call karo aur ye dobara dabao.'); } catch (e) { out.textContent = 'Error: ' + String((e && e.message) || e); }
       }));
