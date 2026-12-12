@@ -65,6 +65,12 @@ final class AureonAwayMode {
     private static int savedVol = -1, savedCallVol = -1;
     private static boolean ttsStarted = false;
     private static boolean savedSpeaker = false;
+    // ---- night screening (v59): Ava asks who/what first, then rings the owner with the purpose ----
+    private static boolean sNight = false, nightHandedOff = false;
+    private static int sNightTurns = 0;
+    private static String sPurpose = "", sWho = "";
+    private static Runnable nightTimeout;
+    private static final int NIGHT_NOTI = 7433;
 
     private AureonAwayMode() {}
 
@@ -85,7 +91,7 @@ final class AureonAwayMode {
     }
 
     /** "en" (default) or "hi" (Hinglish): what Ava says on the call and what the notification says. Set from the app's language toggle. */
-    private static boolean en(Context c) { return !"hi".equals(sp(c).getString("lang", "en")); }
+    private static boolean en(Context c) { return sNight ? AureonNightMode.english(c) : !"hi".equals(sp(c).getString("lang", "en")); }
     private static String L(Context c, String english, String hinglish) { return en(c) ? english : hinglish; }
 
     static void stop(Context c) { sp(c).edit().putBoolean("active", false).putString("token", "").apply(); }
@@ -123,10 +129,21 @@ final class AureonAwayMode {
     // ================= call lifecycle (driven by AureonCallAnnouncer) =================
 
     /** A call is ringing and away mode is on: answer it after a short delay. */
-    static void onRinging(final Context app, final String number, final String name) {
+    static void onRinging(final Context app, final String number, final String name) { beginSession(app, number, name, false); }
+
+    /** Night screening: same as above, but Ava first asks who/what, and the ringtone is silenced until she has rung the owner. */
+    static void onRingingNight(final Context app, final String number, final String name) {
+        AureonNightMode.markSilence();   // read by the call screening service when it releases this call
+        beginSession(app, number, name, true);
+    }
+
+    static boolean nightSessionActive() { return inSession && sNight; }
+
+    private static void beginSession(final Context app, final String number, final String name, final boolean night) {
         MAIN.post(new Runnable() { @Override public void run() {
             if (inSession) return;
             inSession = true; weAnswered = false; finishing = false; offhookHandled = false;
+            sNight = night; nightHandedOff = false; nightAnnounced = false; nightRinging = false; sNightTurns = 0; sPurpose = ""; sWho = "";
             sNumber = number == null ? "" : number; sName = name == null ? "" : name;
             sStart = System.currentTimeMillis(); sTranscript = new JSONArray();
             sTurns = 0; sSilent = 0; sHardErrors = 0; ttsStarted = false;
@@ -134,9 +151,15 @@ final class AureonAwayMode {
             pendingAnswer = new Runnable() { @Override public void run() {
                 pendingAnswer = null;
                 if (!inSession) return;
-                if (!answerNow(app)) finishSession(app, "noanswerperm");
+                if (!answerNow(app)) {
+                    if (sNight) AureonRepeatCaller.ringOwner(app);   // the ringtone was silenced for Ava: never let a night call go unnoticed
+                    finishSession(app, "noanswerperm");
+                }
             } };
             MAIN.postDelayed(pendingAnswer, 2500);
+            if (night) MAIN.postDelayed(new Runnable() { @Override public void run() {
+                if (inSession && sNight && !weAnswered && !nightHandedOff) AureonRepeatCaller.ringOwner(app);   // watchdog: Ava did not pick up in time
+            } }, 9000);
         } });
     }
 
@@ -154,6 +177,14 @@ final class AureonAwayMode {
                 if (!inSession || finishing) return;
                 SharedPreferences p = sp(app);
                 String owner = p.getString("owner", "sir"), reason = p.getString("reason", L(app, "is busy right now", "abhi busy hain"));
+                if (sNight) {
+                    String o = AureonNightMode.owner(app);
+                    say(app, L(app,
+                            "Hello, this is Ava, " + o + "'s AI assistant. It is night time. Please tell me your name and what the call is about. This conversation is being recorded.",
+                            "Namaste, main Ava hoon, " + o + " ki AI assistant. Abhi raat ka samay hai. Aap apna naam aur kaam bata dijiye. Ye baat-cheet record ho rahi hai."),
+                            "away_say");
+                    return;
+                }
                 say(app, L(app,
                         "Hello, this is Ava, " + owner + "'s AI assistant. " + owner + " " + reason + ". This conversation is being recorded. Please tell me your name and your message.",
                         "Namaste, main Ava hoon, " + owner + " ki AI assistant. " + owner + " " + reason + ". Ye baat-cheet record ho rahi hai. Aap apna naam aur message bol dijiye."),
@@ -192,6 +223,9 @@ final class AureonAwayMode {
     private static void cancelPending() { if (pendingAnswer != null) { MAIN.removeCallbacks(pendingAnswer); pendingAnswer = null; } }
 
     private static void resetSession(Context app) {
+        if (nightTimeout != null) { MAIN.removeCallbacks(nightTimeout); nightTimeout = null; }
+        if (sNight) { AureonRepeatCaller.onCallEnded(app); cancelNightNoti(app); }
+        sNight = false; nightHandedOff = false; nightAnnounced = false; nightRinging = false; sNightTurns = 0; sPurpose = ""; sWho = "";
         stopRec(); stopTtsNow(); audioForCall(app, false);
         inSession = false; weAnswered = false; finishing = false; offhookHandled = false;
     }
@@ -224,6 +258,8 @@ final class AureonAwayMode {
     private static void onSpoken(final Context app, final String id) {
         MAIN.post(new Runnable() { @Override public void run() {
             if (!inSession) return;
+            if ("night_hold".equals(id)) { nightAnnounce(app); return; }
+            if ("night_announce".equals(id)) { nightRing(app); return; }
             if ("away_end".equals(id) || "away_bye".equals(id)) { MAIN.postDelayed(new Runnable() { @Override public void run() { endCall(app); } }, 600); return; }
             if (finishing) return;
             if ("away_say".equals(id)) MAIN.postDelayed(new Runnable() { @Override public void run() { listen(app); } }, 350);
@@ -338,6 +374,7 @@ final class AureonAwayMode {
             if (!inSession || finishing) return;
             boolean quiet = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT;
             if (quiet) sSilent++; else sHardErrors++;
+            if (sNight && (sHardErrors >= 3 || sSilent >= 3)) { nightNoAudio(app); return; }
             if (sHardErrors >= 3) { goodbye(app, L(app, "Sorry, I cannot hear you. Please send an SMS and I will let him know.", "Maaf kijiye, mujhe aapki awaaz sunai nahi de rahi. Aap SMS bhej dijiye, main sir ko bata dungi."), "noaudio"); return; }
             if (sSilent >= 3) { goodbye(app, L(app, "I did not hear anything. I will tell him that you called. Thank you.", "Koi awaaz nahi aayi. Main sir ko bata dungi ki aapne call kiya tha. Dhanyavaad."), "silent"); return; }
             MAIN.postDelayed(new Runnable() { @Override public void run() { listen(app); } }, error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ? 900 : 400);
@@ -359,6 +396,7 @@ final class AureonAwayMode {
         MAIN.post(new Runnable() { @Override public void run() {
             if (!inSession || finishing) return;
             try { sTranscript.put(new JSONObject().put("who", "caller").put("text", said)); } catch (Exception ignored) { }
+            if (sNight) { nightHandle(app, said); return; }
             sTurns++;
             final int turn = sTurns;
             new Thread(new Runnable() { @Override public void run() {
@@ -411,6 +449,142 @@ final class AureonAwayMode {
         } finally { if (c != null) c.disconnect(); }
     }
 
+    // ================= night screening: ask, hold, announce, ring the owner =================
+
+    /** The caller answered "who / what for". Ask again once if it was too short; then work out the purpose and hold the call. */
+    private static void nightHandle(final Context app, final String said) {
+        sNightTurns++;
+        if (said.trim().length() < 8 && sNightTurns < 2) {
+            say(app, L(app, "Sorry, I did not catch that. Who is speaking, and what is the work?", "Maaf kijiye, samajh nahi aaya. Aap kaun bol rahe hain aur kya kaam hai?"), "away_say");
+            return;
+        }
+        finishing = true; stopRec();   // no more listening: the next steps are the hold line, the announcement and the ring
+        new Thread(new Runnable() { @Override public void run() {
+            final String[] wp = nightExtract(app, said);   // {name, purpose}
+            MAIN.post(new Runnable() { @Override public void run() {
+                if (!inSession) return;
+                sPurpose = wp[1];
+                sWho = !sName.isEmpty() ? sName : (!wp[0].isEmpty() ? wp[0] : L(app, "an unknown caller", "koi unknown caller"));
+                String hold = L(app, "Thank you. Please hold on for a minute, I am calling him.", "Dhanyavaad. Ek minute rukiye, main unhe bula rahi hoon.");
+                try { sTranscript.put(new JSONObject().put("who", "ava").put("text", hold)); } catch (Exception ignored) { }
+                if (tts != null && ttsReady) tts.speak(hold, TextToSpeech.QUEUE_FLUSH, null, "night_hold");
+                else nightAnnounce(app);
+                MAIN.postDelayed(new Runnable() { @Override public void run() { if (inSession && sNight && !nightHandedOff) nightAnnounce(app); } }, 6000);   // safety if the voice never reports done
+            } });
+        } }).start();
+    }
+
+    /** Nothing could be heard from the caller (silent mic / silent caller): do not hang up, ring the owner with what we know. */
+    private static void nightNoAudio(final Context app) {
+        if (!inSession || !sNight || nightHandedOff || nightAnnounced || finishing) return;
+        finishing = true; stopRec();
+        sPurpose = L(app, "could not hear the caller", "caller ki awaaz nahi aayi");
+        sWho = !sName.isEmpty() ? sName : (!sNumber.isEmpty() ? sNumber : L(app, "an unknown caller", "koi unknown caller"));
+        String hold = L(app, "Please hold on for a minute, I am calling him.", "Ek minute rukiye, main unhe bula rahi hoon.");
+        try { sTranscript.put(new JSONObject().put("who", "ava").put("text", hold)); } catch (Exception ignored) { }
+        if (tts != null && ttsReady) tts.speak(hold, TextToSpeech.QUEUE_FLUSH, null, "night_hold");
+        else nightAnnounce(app);
+        MAIN.postDelayed(new Runnable() { @Override public void run() { if (inSession && sNight && !nightHandedOff) nightAnnounce(app); } }, 6000);
+    }
+
+    private static boolean nightAnnounced = false;
+
+    private static void nightAnnounce(final Context app) {
+        if (!inSession || !sNight || nightHandedOff || nightAnnounced) return;
+        nightAnnounced = true;
+        String o = AureonNightMode.owner(app);
+        String line = L(app, o + ", " + sWho + " is calling. Work: " + sPurpose + ".", o + ", " + sWho + " ka call hai. Kaam: " + sPurpose + ".");
+        try { sTranscript.put(new JSONObject().put("who", "ava").put("text", line)); } catch (Exception ignored) { }
+        if (tts != null && ttsReady) tts.speak(line, TextToSpeech.QUEUE_FLUSH, null, "night_announce");
+        else nightRing(app);
+        MAIN.postDelayed(new Runnable() { @Override public void run() { if (inSession && sNight && !nightHandedOff) nightRing(app); } }, 7000);
+    }
+
+    private static boolean nightRinging = false;
+
+    private static void nightRing(final Context app) {
+        if (!inSession || !sNight || nightHandedOff || nightRinging) return;
+        nightRinging = true;
+        AureonRepeatCaller.ringOwner(app);                 // loud, even on silent / Do Not Disturb
+        postNightNoti(app);                                // "Baat karo" / "Kaat do"
+        nightTimeout = new Runnable() { @Override public void run() {
+            nightTimeout = null;
+            if (!inSession || nightHandedOff) return;
+            AureonRepeatCaller.onCallEnded(app);
+            String bye = L(app, "He cannot come to the phone right now. I have given him your message, he will get back to you. Thank you.",
+                    "Wo abhi phone par nahi aa paaye. Maine aapka message de diya hai, wo aapko wapas call karenge. Dhanyavaad.");
+            try { sTranscript.put(new JSONObject().put("who", "ava").put("text", bye)); } catch (Exception ignored) { }
+            if (tts != null && ttsReady) tts.speak(bye, TextToSpeech.QUEUE_FLUSH, null, "away_bye");
+            MAIN.postDelayed(new Runnable() { @Override public void run() { endCall(app); } }, 7000);
+        } };
+        MAIN.postDelayed(nightTimeout, 45000);
+    }
+
+    /** The owner tapped "Baat karo": stop the ring and Ava's voice, put the call back on the earpiece, and let him talk. */
+    static void nightTakeOver(final Context app) {
+        MAIN.post(new Runnable() { @Override public void run() {
+            if (!inSession || !sNight || !weAnswered) return;
+            nightHandedOff = true; finishing = true;
+            if (nightTimeout != null) { MAIN.removeCallbacks(nightTimeout); nightTimeout = null; }
+            AureonRepeatCaller.onCallEnded(app);
+            stopRec(); stopTtsNow(); audioForCall(app, false);
+            try { sTranscript.put(new JSONObject().put("who", "sys").put("text", "[handoff]")); } catch (Exception ignored) { }
+            cancelNightNoti(app);
+        } });
+    }
+
+    static void nightHangup(final Context app) {
+        MAIN.post(new Runnable() { @Override public void run() { cancelNightNoti(app); if (inSession) endCall(app); } });
+    }
+
+    /** Short server call: who is it and what is the work, in a few words (it is spoken aloud). Falls back to the caller's own words. */
+    private static String[] nightExtract(Context app, String said) {
+        String raw = said.replaceAll("\\s+", " ").trim();
+        String fallback = raw.length() > 90 ? raw.substring(0, 90) : raw;
+        HttpURLConnection c = null;
+        try {
+            String base = AureonNightMode.backend(app), token = AureonNightMode.token(app);
+            if (base.isEmpty() || token.isEmpty()) throw new Exception("no server");
+            JSONObject body = new JSONObject().put("callerSaid", said).put("callerName", sName).put("lang", en(app) ? "en" : "hi");
+            c = (HttpURLConnection) new URL(base + "/api/away/night-purpose").openConnection();
+            c.setRequestMethod("POST"); c.setConnectTimeout(4000); c.setReadTimeout(6000); c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/json"); c.setRequestProperty("x-away-key", token);
+            try (OutputStream os = c.getOutputStream()) { os.write(body.toString().getBytes(StandardCharsets.UTF_8)); }
+            if (c.getResponseCode() != 200) throw new Exception("http");
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[1024]; int n; java.io.InputStream in = c.getInputStream();
+            while ((n = in.read(buf)) > 0 && bo.size() < 8000) bo.write(buf, 0, n);
+            JSONObject j = new JSONObject(bo.toString("UTF-8"));
+            String purpose = j.optString("purpose", "").trim(), name = j.optString("name", "").trim();
+            return new String[]{name, purpose.isEmpty() ? fallback : purpose};
+        } catch (Throwable t) {
+            return new String[]{"", fallback};
+        } finally { if (c != null) c.disconnect(); }
+    }
+
+    private static void postNightNoti(Context app) {
+        try {
+            NotificationManager nm = (NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel("aureon_night") == null)
+                nm.createNotificationChannel(new NotificationChannel("aureon_night", "Night calls", NotificationManager.IMPORTANCE_HIGH));
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+            Intent take = new Intent(app, AureonNightReceiver.class).setAction(AureonNightReceiver.ACTION_TAKE);
+            Intent hang = new Intent(app, AureonNightReceiver.class).setAction(AureonNightReceiver.ACTION_HANGUP);
+            String text = L(app, sWho + ": " + sPurpose, sWho + ": " + sPurpose);
+            NotificationCompat.Builder b = new NotificationCompat.Builder(app, "aureon_night").setSmallIcon(android.R.drawable.sym_call_incoming)
+                    .setContentTitle(L(app, "Night call is waiting for you", "Raat ka call tumhara intezaar kar raha hai")).setContentText(text)
+                    .setStyle(new NotificationCompat.BigTextStyle().bigText(text)).setPriority(NotificationCompat.PRIORITY_HIGH).setOngoing(true)
+                    .addAction(android.R.drawable.sym_action_call, L(app, "Talk", "Baat karo"), PendingIntent.getBroadcast(app, 71, take, flags))
+                    .addAction(android.R.drawable.ic_menu_close_clear_cancel, L(app, "End", "Kaat do"), PendingIntent.getBroadcast(app, 72, hang, flags));
+            nm.notify(NIGHT_NOTI, b.build());
+        } catch (Throwable ignored) { }
+    }
+
+    private static void cancelNightNoti(Context app) {
+        try { NotificationManager nm = (NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE); if (nm != null) nm.cancel(NIGHT_NOTI); } catch (Throwable ignored) { }
+    }
+
     // ================= wrap-up =================
 
     private static void finishSession(Context app, String forcedStatus) {
@@ -419,6 +593,7 @@ final class AureonAwayMode {
         for (int i = 0; i < sTranscript.length(); i++) { if ("caller".equals(sTranscript.optJSONObject(i).optString("who"))) { hadCaller = true; break; } }
         String status = forcedStatus != null ? forcedStatus
                 : (!weAnswered ? "missed" : (finishingTag != null && !hadCaller ? finishingTag : "answered"));
+        if (sNight && nightHandedOff) status = "handoff";
         long now = System.currentTimeMillis();
         final String diag = diagNow(app);
         try {
@@ -427,6 +602,7 @@ final class AureonAwayMode {
             e.put("number", sNumber); e.put("name", sName); e.put("at", sStart);
             e.put("atText", new SimpleDateFormat("d MMM, h:mm a", Locale.getDefault()).format(new Date(sStart)));
             e.put("durationSec", (now - sStart) / 1000); e.put("status", status);
+            e.put("night", sNight); e.put("purpose", sPurpose);
             e.put("transcript", sTranscript); e.put("reported", false);
             appendLog(app, e);
             notifyOwner(app, e, hadCaller);
@@ -446,6 +622,7 @@ final class AureonAwayMode {
             JSONArray t = e.optJSONArray("transcript");
             for (int i = 0; t != null && i < t.length(); i++) { JSONObject x = t.getJSONObject(i); if ("caller".equals(x.optString("who"))) { first = x.optString("text"); break; } }
             String st = e.optString("status");
+            if (e.optBoolean("night", false) && !e.optString("purpose").isEmpty()) first = L(app, "Night call. Purpose: ", "Raat ka call. Kaam: ") + e.optString("purpose");
             String text = hadCaller ? first : ("missed".equals(st) ? L(app, "Call was missed (Ava could not pick up)", "Call miss ho gayi (Ava utha nahi payi)")
                     : ("noanswerperm".equals(st) ? L(app, "Ava could not answer (permission missing)", "Ava call utha nahi payi (permission)")
                     : L(app, "The caller's voice was not captured", "Caller ki awaaz capture nahi hui")));

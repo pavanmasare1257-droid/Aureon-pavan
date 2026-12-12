@@ -262,6 +262,10 @@
         else { lines.push(E('Number received: ', 'Number mila: ') + yn(d.numberSeen) + '  |  ' + E('Contact found: ', 'Contact mila: ') + yn(d.nameFound) + '  |  ' + E('Voice started: ', 'Voice shuru hui: ') + yn(d.spoke)); }
         lines.push(E('Media volume: ', 'Media volume: ') + d.mediaVol + '/' + d.mediaMax + '  |  ' + E('Ringer: ', 'Ringer: ') + rm + '  |  ' + E('Do Not Disturb: ', 'Do Not Disturb: ') + (d.dnd ? E('on', 'on') : E('off', 'off')) + '  |  ' + E('Voice engine ready: ', 'Voice engine ready: ') + yn(d.ttsReady));
         if (d.note) lines.push(E('Note: ', 'Note: ') + d.note);
+        if (!d.test && d.at) {
+          lines.push(E('Android gave Aureon the call before it rang: ', 'Android ne ring se pehle Aureon ko call di: ') + yn(!!d.screenAt));
+          if (!d.screenAt) lines.push(E('That did not happen this time, so the name could only be said the slower, old way (after the broadcast). Check that "Instant caller name" is still ON (phones sometimes turn this permission off again after an app update), and if it is already ON, this phone\'s dialer may simply not support it.', 'Is baar aisa nahi hua, isliye naam sirf purane, slow tareeke se (broadcast ke baad) bola gaya. Check karo "Instant caller name" abhi bhi ON hai (app update ke baad phone kabhi-kabhi ye permission wapas off kar deta hai); agar pehle se ON hai, to is phone ka dialer isko support nahi karta.'));
+        }
         if (!d.test && d.lat) {
           lines.push(E('Name started speaking ', 'Naam bolna shuru hua ') + d.lat + E(' ms after Android announced the call', ' ms me (Android ke call batane ke baad)'));
           if (d.lat > 1200) lines.push(E('That is slow: the phone voice engine was asleep. Set battery to "Unrestricted" for Aureon and for "Speech Services by Google".', 'Ye slow hai: phone ka voice engine soya hua tha. Aureon aur "Speech Services by Google" ki battery "Unrestricted" karo.'));
@@ -318,7 +322,7 @@
       c5.appendChild(el('div', 'font-weight:600;margin-bottom:4px', E('Repeat caller = loud ring', 'Baar-baar call = tez ring')));
       c5.appendChild(el('div', 'font-size:13px;opacity:.75;line-height:1.5', E(
         'If the same number calls 3 times within 10 minutes, Aureon rings loudly even when the phone is on silent, vibrate or Do Not Disturb. Without any special permission it plays your ringtone on the alarm sound at full volume; with Do Not Disturb access it lifts silent mode and uses the phone\'s own ringtone. Everything goes back as soon as you answer or the call ends.',
-        'Ek hi number 10 min me 3 baar call kare to phone silent, vibrate ya Do Not Disturb me bhi tez ring bajti hai. Koi khaas permission na ho to tumhari ringtone alarm awaaz par full volume me bajti hai; Do Not Disturb access doge to silent mode hatake phone ki apni ringtone bajti hai. Call uthate hi ya khatam hote hi sab pehle jaisa ho jaata hai.')));
+        'Ek hi number 10 min me 5 baar (3 se 6 chun sakte ho) call kare to phone silent, vibrate ya Do Not Disturb me bhi tez ring bajti hai. Koi khaas permission na ho to tumhari ringtone alarm awaaz par full volume me bajti hai; Do Not Disturb access doge to silent mode hatake phone ki apni ringtone bajti hai. Call uthate hi ya khatam hote hi sab pehle jaisa ho jaata hai.')));
       c5.appendChild(t5); c5.appendChild(b5); body.appendChild(c5);
       var paint5 = async function () {
         b5.textContent = '';
@@ -329,6 +333,12 @@
             b.disabled = true; try { await P.repeatCallerSet({ enabled: !st5.enabled }); } catch (e) { t5.textContent = 'Error: ' + String((e && e.message) || e); }
             paint5();
           }, true));
+          [3, 4, 5, 6].forEach(function (n) {
+            b5.appendChild(button(n + E(' calls', ' baar') + (st5.threshold === n ? ' ✓' : ''), async function (b) {
+              b.disabled = true; try { await P.repeatCallerSet({ threshold: n }); } catch (e) { t5.textContent = 'Error: ' + String((e && e.message) || e); }
+              paint5();
+            }));
+          });
           b5.appendChild(button(E('Test loud ring (6 sec)', 'Tez ring test (6 sec)'), async function (b) {
             b.disabled = true; try { await P.repeatCallerTest(); } catch (e) { t5.textContent = 'Error: ' + String((e && e.message) || e); }
             setTimeout(function () { b.disabled = false; }, 6500);
@@ -340,8 +350,135 @@
       };
       paint5();
     }
+
+    // Night screening (v59): at night Ava asks who / what first, then says the purpose aloud and rings you loudly
+    if (P.nightStatus && P.nightSet) {
+      var c6 = el('div', CARD), t6 = el('div', 'font-size:13px;line-height:1.6;margin:8px 0'), b6 = el('div', 'display:flex;gap:8px;flex-wrap:wrap;align-items:center');
+      c6.appendChild(el('div', 'font-weight:600;margin-bottom:4px', E('Night screening', 'Raat ka screening')));
+      c6.appendChild(el('div', 'font-size:13px;opacity:.75;line-height:1.5', E(
+        'At night Ava answers the call first, asks who is calling and what the work is, asks the caller to hold, then says "<name> is calling, work: <purpose>" and rings loudly for you (even on silent). Tap "Talk" in the notification to take the already connected call, or "End". A number that keeps calling is not screened: it rings loud straight away. If Ava cannot answer or cannot hear the caller, you are still rung. Ava speaks from the loudspeaker (Android allows nothing else). Needs the Away mode permissions (answer calls, microphone) and the "caller ID & spam app" role.',
+        'Raat ko call aaye to Ava pehle uthati hai, puchhti hai kaun hai aur kya kaam hai, caller ko ruka ke bolti hai "<naam> ka call hai, kaam: <kaam>" aur tez ring bajati hai (silent me bhi). Notification me "Baat karo" dabao to pehle se connected call tum le sakte ho, ya "Kaat do". Jo number baar-baar call kare use screen nahi karti, seedha tez ring. Ava utha na paaye ya caller ki awaaz na aaye tab bhi tumhe ring milti hai. Ava ki awaaz loudspeaker se aati hai (Android me aur koi tareeka nahi). Away mode ki permissions (call uthana, mic) aur "caller ID & spam app" role chahiye.')));
+      var mm2s = function (m) { m = Number(m) || 0; return ('0' + Math.floor(m / 60)).slice(-2) + ':' + ('0' + (m % 60)).slice(-2); };
+      var s2mm = function (v) { var a = String(v || '').split(':'); return (Number(a[0]) || 0) * 60 + (Number(a[1]) || 0); };
+      var tIn = function (label) { var w = el('label', 'font-size:12px;opacity:.9;display:flex;align-items:center;gap:6px'); w.appendChild(document.createTextNode(label)); var i = document.createElement('input'); i.type = 'time'; i.style.cssText = 'background:transparent;color:inherit;border:1px solid rgba(255,255,255,.2);border-radius:8px;padding:4px 6px'; w.appendChild(i); return { wrap: w, input: i }; };
+      var fromIn = tIn(E('From', 'Se')), toIn = tIn(E('Until', 'Tak'));
+      c6.appendChild(t6); c6.appendChild(b6); body.appendChild(c6);
+      var cur6 = { enabled: false, skipSaved: false };
+      var apply6 = async function (enabled, skip) {
+        var tok;
+        if (enabled) { try { tok = (await post('/night-key', { ownerName: ownerName() })).token; } catch (e) { t6.textContent = E('Server did not give the night key (Ava will use the caller\'s own words as the purpose). ', 'Server ne night key nahi di (Ava caller ke apne shabd hi "kaam" ki tarah bolegi). ') + String((e && e.message) || e); } }
+        await P.nightSet({ enabled: enabled, skipSaved: skip, startMin: s2mm(fromIn.input.value), endMin: s2mm(toIn.input.value), backendUrl: base(), token: tok, owner: ownerName(), lang: isEn() ? 'en' : 'hi' });
+      };
+      var paint6 = async function () {
+        b6.textContent = '';
+        try {
+          var st6 = await P.nightStatus(); cur6 = st6;
+          fromIn.input.value = mm2s(st6.startMin); toIn.input.value = mm2s(st6.endMin);
+          t6.textContent = E('Status: ', 'Status: ') + (st6.enabled ? E('ON', 'ON') : E('OFF', 'OFF')) + (st6.enabled ? '  |  ' + (st6.inWindow ? E('it is night time now', 'abhi raat ka samay hai') : E('daytime: calls ring normally', 'abhi din: call normal bajti hai')) : '');
+          b6.appendChild(fromIn.wrap); b6.appendChild(toIn.wrap);
+          b6.appendChild(button(st6.enabled ? E('Turn off', 'Band karo') : E('Turn on', 'Chalu karo'), async function (b) {
+            b.disabled = true; try { await apply6(!st6.enabled, !!st6.skipSaved); } catch (e) { t6.textContent = 'Error: ' + String((e && e.message) || e); }
+            paint6();
+          }, true));
+          b6.appendChild(button(E('Save time', 'Time save karo'), async function (b) {
+            b.disabled = true; try { await apply6(!!st6.enabled, !!st6.skipSaved); } catch (e) { t6.textContent = 'Error: ' + String((e && e.message) || e); }
+            paint6();
+          }));
+          b6.appendChild(button((st6.skipSaved ? '☑ ' : '☐ ') + E('Do not screen saved contacts', 'Saved contacts ko mat roko'), async function (b) {
+            b.disabled = true; try { await apply6(!!st6.enabled, !st6.skipSaved); } catch (e) { t6.textContent = 'Error: ' + String((e && e.message) || e); }
+            paint6();
+          }));
+        } catch (e) { t6.textContent = ''; }
+      };
+      paint6();
+    }
+
+    // "Mera phone kahan hai" (v59): THIS phone shares its own location with YOUR Aureon Sentinel (GPS, else cell tower / Wi-Fi network location)
+    if (P.locStatus && P.locStart && P.locStop) {
+      var c7 = el('div', CARD), t7 = el('div', 'font-size:13px;line-height:1.6;margin:8px 0'), b7 = el('div', 'display:flex;gap:8px;flex-wrap:wrap;align-items:center');
+      c7.appendChild(el('div', 'font-weight:600;margin-bottom:4px', E('Phone location (Sentinel)', 'Phone ki location (Sentinel)')));
+      c7.appendChild(el('div', 'font-size:13px;opacity:.75;line-height:1.5', E(
+        'Aureon Sentinel shows where THIS phone is, live, using GPS and, when GPS is not available, the mobile-tower / Wi-Fi network location. It works only for a phone you switch on yourself here (a notification stays visible on the phone while it is sharing) and only your own Sentinel can see it. It cannot track anyone else\'s phone. Sentinel asks the phone to report every ~15 seconds while Sentinel is open. If the phone is lost or stolen, open Sentinel on any other phone or computer, log in, and use "Lost mode" (reports every 15 s for 48 h and cannot be stopped from the lost phone) and "Phone ko bajao" (rings loudly even on silent).',
+        'Aureon Sentinel dikhata hai ki ye phone abhi kahan hai, live, GPS se, aur GPS na mile to mobile tower / Wi-Fi network location se. Ye sirf usi phone ke liye chalta hai jise tum yahan khud ON karo (sharing ke dauran phone me notification dikhta rehta hai) aur sirf tumhara apna Sentinel dekh sakta hai. Kisi aur ke phone ko track nahi kar sakta. Sentinel khula ho to phone ~15 sec me location bhejta hai. Phone kho jaye ya chori ho jaye to kisi bhi dusre phone ya computer par Sentinel kholo, login karo, aur "Lost mode" (48 ghante tak har 15 sec location, kho gaye phone se band nahi hoga) ya "Phone ko bajao" (silent me bhi tez alarm) dabao.')));
+      var nameIn = document.createElement('input'); nameIn.type = 'text'; nameIn.placeholder = E('Name of this phone (e.g. My phone)', 'Is phone ka naam (jaise Mera phone)'); nameIn.value = E('My phone', 'Mera phone');
+      nameIn.style.cssText = 'width:100%;box-sizing:border-box;margin:6px 0;background:transparent;color:inherit;border:1px solid rgba(255,255,255,.2);border-radius:8px;padding:8px';
+      c7.appendChild(nameIn); c7.appendChild(t7); c7.appendChild(b7); body.appendChild(c7);
+      var lpost = async function (path, bodyObj) {
+        var res = await fetch(base() + '/api/phoneloc' + path, { method: 'POST', headers: await authHeaders(), body: JSON.stringify(bodyObj || {}) });
+        var j = await res.json().catch(function () { return {}; });
+        if (!res.ok) throw new Error(j.error || ('Server error (' + res.status + ')'));
+        return j;
+      };
+      // Android asks for the location permission the first time the WebView uses it
+      var askPermission = function () {
+        return new Promise(function (resolve) {
+          if (!navigator.geolocation) return resolve(false);
+          navigator.geolocation.getCurrentPosition(function () { resolve(true); }, function () { resolve(false); }, { enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 });
+        });
+      };
+      var ago7 = function (t) { if (!t) return ''; var m = Math.round((Date.now() - t) / 60000); return m < 1 ? E('just now', 'abhi') : E(m + ' min ago', m + ' min pehle'); };
+      var paint7 = async function () {
+        b7.textContent = '';
+        try {
+          var st7 = await P.locStatus();
+          t7.textContent = E('Status: ', 'Status: ') + (st7.running ? E('SHARING', 'SHARING CHALU') : E('OFF', 'BAND'))
+            + '  |  ' + E('Permission: ', 'Permission: ') + (st7.permission ? E('yes', 'haan') : E('no', 'nahi'))
+            + (st7.lastAt ? '  |  ' + E('last sent ', 'last bheja ') + ago7(st7.lastAt) : '') + (st7.lastErr ? '  |  ' + st7.lastErr : '');
+          if (st7.lost) t7.textContent += '  |  🚨 ' + E('LOST MODE is ON (switch it off from Sentinel)', 'LOST MODE ON hai (Sentinel se band hoga)');
+          if (st7.hasKey && st7.permission && !st7.background) {
+            var hint7 = el('div', 'font-size:12px;line-height:1.5;margin:4px 0;color:#ffcc66', E(
+              'Lost phone tip: set Location to "Allow all the time" so sharing restarts by itself after a reboot and keeps working with the screen locked.',
+              'Phone kho jaye to kaam aane ke liye: Location ko "Allow all the time" karo, tab reboot ke baad bhi sharing apne aap chalu ho jaati hai aur screen lock me bhi chalti hai.'));
+            b7.appendChild(hint7);
+            if (P.openAppSettings) b7.appendChild(button(E('Open settings (Location > Allow all the time)', 'Settings kholo (Location > Allow all the time)'), async function () { try { await P.openAppSettings(); } catch (e) { t7.textContent = 'Error: ' + String((e && e.message) || e); } }));
+          }
+          if (!st7.running) {
+            b7.appendChild(button(st7.hasKey ? E('Start sharing', 'Sharing chalu karo') : E('Connect this phone and start', 'Is phone ko jodo aur chalu karo'), async function (b) {
+              b.disabled = true;
+              try {
+                if (!st7.permission) { var ok = await askPermission(); if (!ok) throw new Error(E('Location permission is needed: Settings > Apps > Aureon > Permissions > Location > Allow.', 'Location permission chahiye: Settings > Apps > Aureon > Permissions > Location > Allow.')); }
+                var key;
+                if (!st7.hasKey) { var r = await lpost('/register', { name: nameIn.value.trim() || 'Mera phone' }); key = r.key; try { localStorage.setItem('aureon_locdev_id', r.id); } catch (e) { /* ignore */ } }
+                await P.locStart({ backendUrl: base(), key: key });
+              } catch (e) { t7.textContent = 'Error: ' + String((e && e.message) || e); b.disabled = false; return; }
+              paint7();
+            }, true));
+          } else {
+            if (!st7.lost) b7.appendChild(button(E('Stop sharing', 'Sharing band karo'), async function (b) { b.disabled = true; try { await P.locStop(); } catch (e) { t7.textContent = 'Error: ' + String((e && e.message) || e); } paint7(); }, true));
+          }
+          b7.appendChild(button(E('Refresh', 'Refresh'), function () { paint7(); }));
+        } catch (e) { t7.textContent = ''; }
+      };
+      paint7();
+    }
   }
 
+  // after a reboot / app update the location-sharing service is gone: if sharing was ON, start it again when the app is in front
+  var locResumeAt = 0;
+  async function resumeLocation() {
+    if (Date.now() - locResumeAt < 60000) return;
+    var P = plugin();
+    if (!P || !P.locStatus || !P.locStart || typeof state === 'undefined' || !state.user) return;
+    try {
+      var st = await P.locStatus();
+      if (st && st.enabled && st.hasKey && st.permission && !st.running) { locResumeAt = Date.now(); await P.locStart({ backendUrl: base() }); }
+    } catch (e) { /* try again next time */ }
+  }
+
+  // the night key lasts 24 h: renew it silently whenever the app is opened / comes back to the front (not only when this screen is opened)
+  var nightRenewAt = 0;
+  async function renewNightKey() {
+    if (Date.now() - nightRenewAt < 6 * 3600 * 1000) return;
+    var P = plugin();
+    if (!P || !P.nightStatus || typeof state === 'undefined' || !state.user) return;
+    try {
+      var st = await P.nightStatus();
+      if (!st || !st.enabled) return;
+      nightRenewAt = Date.now();
+      var r = await post('/night-key', { ownerName: ownerName() });
+      await P.nightSet({ enabled: true, skipSaved: !!st.skipSaved, startMin: st.startMin, endMin: st.endMin, backendUrl: base(), token: r.token, owner: ownerName(), lang: isEn() ? 'en' : 'hi' });
+    } catch (e) { nightRenewAt = 0; /* server asleep: the old key may still work; try again next time */ }
+  }
   function wire() { var b = document.getElementById('away-open-row'); if (b && !b._w) { b._w = 1; b.addEventListener('click', openDashboard); } }
   document.addEventListener('DOMContentLoaded', wire);
   if (document.readyState !== 'loading') wire();
@@ -352,6 +489,8 @@
     if (checking || Date.now() - lastCheck < 5000) return;
     if (typeof state === 'undefined' || !state.user || !plugin()) return;
     checking = true; lastCheck = Date.now();
+    renewNightKey();
+    resumeLocation();
     try { await report(true); } catch (e) { /* try again next time */ }
     checking = false;
   }

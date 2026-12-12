@@ -884,6 +884,15 @@ async function sendMessage() {
     if (mailHandled) { turnOverrideModel = null; return; }
   }
 
+  // Medical Mode: one toggle, ON = every typed message goes to /api/medical instead of the
+  // normal AI path (detailed, doctor-style explanations, with the backend's own hard safety
+  // rules — no diagnosis confirm, no dose, red-flag emergencies always short-circuit first).
+  if (!image && !fileText && !fileName && !sentImages.length && window.AureonMedical && window.AureonMedical.isOn()) {
+    let medHandled = false;
+    try { medHandled = await window.AureonMedical.chatIntent(text); } catch (e) { medHandled = false; }
+    if (medHandled) { turnOverrideModel = null; return; }
+  }
+
   // Offline-capable shortcut: battery / open app / set alarm never need the
   // AI backend at all — if the message clearly asks for one of these, do it
   // natively right away, with zero network involved.

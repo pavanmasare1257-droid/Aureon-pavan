@@ -160,6 +160,13 @@
             android:name=".AureonAgentReceiver"
             android:exported="false" />
         <receiver
+            android:name=".AureonNightReceiver"
+            android:exported="false" />
+        <service
+            android:name=".AureonLocationService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+        <receiver
             android:name=".AureonMailWatchReceiver"
             android:exported="true">
             <intent-filter>
@@ -191,10 +198,12 @@
     <uses-permission android:name="android.permission.BIND_VOICE_INTERACTION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.READ_SMS" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.READ_CALL_LOG" />
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />

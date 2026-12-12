@@ -86,6 +86,25 @@ if (process.env.FIREBASE_SERVICE_ACCOUNT) {
 app.use('/api/sentinel', sentinelDashboard);
 app.use('/api/security', security.router);
 app.use('/api/skills', skills.createRouter({ express, verifyAuth, getDb: () => db }));
+// CyberCore (v62): authorized defensive security ASSESSMENT for external targets the owner
+// has permission to test — separate from /api/security above, which protects this backend
+// itself. Reuses the existing llm-text.js AI entry point for the AI-analysis endpoint, no
+// new API key needed. See backend/cybercore/CYBERCORE-README.md.
+const { router: cyberCoreRouter, setAICallback: setCyberCoreAI } = require('./cybercore/routes');
+setCyberCoreAI((prompt) => require('./llm-text').text(prompt, { maxTokens: 1500 }));
+app.use('/api/cybercore', verifyAuth, cyberCoreRouter);
+// Aureon Medical (Phase 1): informational health-chat mode with a red-flag emergency detector
+// that runs before any AI call. NOT a diagnosis/prescription engine — see
+// backend/medical/MEDICAL-README.md for the safety boundary this is built around.
+const { router: medicalRouter, setAICallback: setMedicalAI } = require('./medical/routes');
+setMedicalAI((systemPrompt, userMessage, history) => {
+  // llm-text.js's text() takes one prompt + a system string, no separate history param —
+  // fold prior turns into the prompt so multi-turn context isn't lost.
+  const priorTurns = Array.isArray(history) ? history.slice(-6).map(h => `${h.role || 'user'}: ${h.content || h.text || ''}`).join('\n') : '';
+  const prompt = priorTurns ? `${priorTurns}\nuser: ${userMessage}` : userMessage;
+  return require('./llm-text').text(prompt, { system: systemPrompt, maxTokens: 1200 });
+});
+app.use('/api/medical', verifyAuth, medicalRouter);
 // Docs (v35): Ava writes / rewrites documents; docs live on the phone, server only does AI + PDF. See docs-studio.js.
 app.use('/api/docs', require('./docs-studio').createRouter({ express, verifyAuth, llm: require('./llm-text') }));
 // Away mode (v41): Ava answers calls while the owner is busy; the phone handles the call, this only writes Ava's next sentence + the summary.
@@ -184,6 +203,12 @@ try {
 // Code mode "Repo task": the AI proposes a change, the OWNER approves, a Pull Request is opened (never merged, never on main). See repo-task.js.
 try {
   app.use('/api/repotask', require('./repo-task').createRouter({ express, verifyAuth, isOwnerUid: ownerUid, llm: llmText }));
+  // v59: "Mera phone kahan hai": the OWNER's own registered phones report their location; Aureon Sentinel shows them. Owner only. See phone-locator.js.
+  try {
+    app.use('/api/phoneloc', require('./phone-locator').createRouter({
+      express, verifyAuth, isOwnerUid: ownerUid, persistFile: require('path').join(require('./data-dir').dataDir(), 'phone-locs.json'),
+    }));
+  } catch (e) { console.error('[phoneloc] not started:', e && e.message); }
 } catch (e) { console.error('[repotask] not started:', e && e.message); }
 // App Agent: Ava operates one phone app the owner chose; sensitive clicks need the owner's Allow tap on the phone. See app-agent.js.
 try {

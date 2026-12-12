@@ -11,6 +11,7 @@ public class AureonMailWatchReceiver extends BroadcastReceiver {
         if (intent == null || intent.getAction() == null) return;
         String action = intent.getAction();
         if (Intent.ACTION_BOOT_COMPLETED.equals(action)) {
+            AureonLocationService.resumeAfterBoot(context.getApplicationContext());   // a rebooted lost phone keeps reporting
             AureonMailWatch.rearmIfEnabled(context, 120000L);
             return;
         }

@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Aureon CyberCore</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.4rem; }
+  input, button { font-size: 1rem; padding: 0.5rem; }
+  input[type=text] { width: 60%; }
+  button { cursor: pointer; }
+  pre { background: #1115; padding: 1rem; border-radius: 8px; overflow-x: auto; white-space: pre-wrap; }
+  .risk-low { color: #2a7; } .risk-medium { color: #c90; } .risk-high { color: #d33; }
+  label { display: block; margin: 0.5rem 0; }
+  .row { margin: 0.75rem 0; }
+</style>
+</head>
+<body>
+  <h1>🛡️ Aureon CyberCore — Defensive Assessment</h1>
+  <p>Authorized targets only. This runs header, TLS, DNS, cookie, CORS and HTTP-method checks — no exploitation.</p>
+
+  <div class="row">
+    <input type="text" id="target" placeholder="https://example.com" />
+    <label><input type="checkbox" id="ack" /> I own this target or have explicit written permission to test it</label>
+  </div>
+
+  <div class="row">
+    <button onclick="run('assessment')">Run Full Assessment</button>
+    <button onclick="run('headers')">Headers Only</button>
+    <button onclick="run('tls')">TLS Only</button>
+    <button onclick="run('vuln-scan')">Passive Vuln Scan</button>
+    <button onclick="downloadReport()">Download Markdown Report</button>
+  </div>
+  <div class="row">
+    <button onclick="aiAnalyze()">AI Analyze Last Result</button>
+    <button onclick="saveAndShowHistory()">Save + Show History</button>
+  </div>
+  <div id="history"></div>
+
+  <div id="risk"></div>
+  <pre id="out">Results will appear here…</pre>
+
+<script>
+  async function call(path, body) {
+    const res = await fetch('/api/cybercore/' + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    return res.json();
+  }
+
+  function getBody() {
+    const target = document.getElementById('target').value.trim();
+    const authorized = document.getElementById('ack').checked;
+    if (!authorized) { alert('Please confirm you are authorized to test this target.'); return null; }
+    if (!target) { alert('Enter a target first.'); return null; }
+    return { target, authorized };
+  }
+
+  let lastAssessment = null;
+
+  async function run(path) {
+    const body = getBody();
+    if (!body) return;
+    document.getElementById('out').textContent = 'Running…';
+    try {
+      const data = await call(path, body);
+      document.getElementById('out').textContent = JSON.stringify(data, null, 2);
+      if (path === 'assessment') lastAssessment = data.result;
+      const risk = data.result?.summary?.riskLevel;
+      document.getElementById('risk').innerHTML = risk
+        ? `Risk level: <b class="risk-${risk}">${risk.toUpperCase()}</b> (score ${data.result.summary.riskScore})`
+        : '';
+    } catch (e) {
+      document.getElementById('out').textContent = 'Error: ' + e.message;
+    }
+  }
+
+  async function aiAnalyze() {
+    const body = getBody();
+    if (!body) return;
+    if (lastAssessment) body.assessment = lastAssessment;
+    body.includeVulnScan = true;
+    document.getElementById('out').textContent = 'Asking AI to analyze…';
+    const data = await call('ai-analyze', body);
+    document.getElementById('out').textContent = JSON.stringify(data.ai, null, 2);
+  }
+
+  async function saveAndShowHistory() {
+    const body = getBody();
+    if (!body) return;
+    document.getElementById('out').textContent = 'Saving…';
+    await call('assessment/save', body);
+    const res = await fetch('/api/cybercore/history?limit=10');
+    const data = await res.json();
+    document.getElementById('history').innerHTML = '<h3>Recent scans</h3><ul>' +
+      data.scans.map(s => `<li>${s.target} — ${s.riskLevel || '?'} — ${s.generatedAt}</li>`).join('') +
+      '</ul>';
+  }
+
+  async function downloadReport() {
+    const body = getBody();
+    if (!body) return;
+    const res = await fetch('/api/cybercore/assessment/report', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    if (!res.ok) { alert('Report generation failed.'); return; }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = 'cybercore-report.md'; a.click();
+    URL.revokeObjectURL(url);
+  }
+</script>
+</body>
+</html>

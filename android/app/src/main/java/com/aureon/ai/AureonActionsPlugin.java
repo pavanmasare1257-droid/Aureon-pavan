@@ -430,8 +430,10 @@ public class AureonActionsPlugin extends Plugin {
     /** Repeat caller = loud ring (3 calls from one number in 10 min). */
     @PluginMethod
     public void repeatCallerSet(PluginCall call) {
-        Boolean enabled = call.getBoolean("enabled", true);
-        AureonRepeatCaller.setEnabled(getContext(), enabled == null || enabled.booleanValue());
+        Boolean enabled = call.getBoolean("enabled", null);
+        if (enabled != null) AureonRepeatCaller.setEnabled(getContext(), enabled.booleanValue());
+        Integer th = call.getInt("threshold", null);
+        if (th != null) AureonRepeatCaller.setThreshold(getContext(), th.intValue());
         repeatCallerStatus(call);
     }
 
@@ -440,6 +442,7 @@ public class AureonActionsPlugin extends Plugin {
         JSObject ret = new JSObject();
         ret.put("enabled", AureonRepeatCaller.isEnabled(getContext()));
         ret.put("policyAccess", AureonRepeatCaller.hasPolicyAccess(getContext()));
+        ret.put("threshold", AureonRepeatCaller.threshold(getContext()));
         call.resolve(ret);
     }
 
@@ -459,6 +462,90 @@ public class AureonActionsPlugin extends Plugin {
             call.resolve();
         } catch (Throwable t) {
             call.reject("Couldn't open the Do Not Disturb access screen: " + t.getMessage());
+        }
+    }
+
+    /** Night screening on/off + window (minutes after midnight) + the server key used to word the purpose. */
+    @PluginMethod
+    public void nightSet(PluginCall call) {
+        Boolean enabled = call.getBoolean("enabled", false);
+        Boolean skip = call.getBoolean("skipSaved", false);
+        AureonNightMode.configure(getContext(), enabled != null && enabled.booleanValue(),
+                call.getInt("startMin", 23 * 60), call.getInt("endMin", 7 * 60), skip != null && skip.booleanValue(),
+                call.getString("backendUrl"), call.getString("token"), call.getString("owner"), call.getString("lang"));
+        nightStatus(call);
+    }
+
+    @PluginMethod
+    public void nightStatus(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("enabled", AureonNightMode.isEnabled(getContext()));
+        ret.put("startMin", AureonNightMode.startMin(getContext()));
+        ret.put("endMin", AureonNightMode.endMin(getContext()));
+        ret.put("skipSaved", AureonNightMode.skipSaved(getContext()));
+        ret.put("inWindow", AureonNightMode.inWindow(getContext()));
+        ret.put("hasKey", AureonNightMode.token(getContext()).length() > 0);
+        call.resolve(ret);
+    }
+
+    /** "Mera phone kahan hai": start / stop sharing THIS phone's location with the owner's own Sentinel (foreground service + visible notification). */
+    @PluginMethod
+    public void locStart(PluginCall call) {
+        Context c = getContext();
+        if (androidx.core.content.ContextCompat.checkSelfPermission(c, android.Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED
+                && androidx.core.content.ContextCompat.checkSelfPermission(c, android.Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            call.reject("no_permission");
+            return;
+        }
+        String backendUrl = call.getString("backendUrl");
+        String key = call.getString("key");
+        AureonLocationService.save(c, backendUrl, key, true);
+        if (!AureonLocationService.hasKey(c)) { call.reject("no_key"); return; }
+        try {
+            Intent i = new Intent(c, AureonLocationService.class);
+            if (android.os.Build.VERSION.SDK_INT >= 26) c.startForegroundService(i); else c.startService(i);
+            call.resolve();
+        } catch (Throwable t) {
+            call.reject("Couldn't start location sharing: " + t.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void locStop(PluginCall call) {
+        Context c = getContext();
+        if (AureonLocationService.isLost(c)) { call.reject("lost_mode"); return; }   // Lost mode is switched off from Sentinel only
+        AureonLocationService.save(c, null, null, false);
+        try { c.stopService(new Intent(c, AureonLocationService.class)); } catch (Throwable ignored) { }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void locStatus(PluginCall call) {
+        Context c = getContext();
+        JSObject ret = new JSObject();
+        ret.put("enabled", AureonLocationService.isEnabled(c));
+        ret.put("hasKey", AureonLocationService.hasKey(c));
+        ret.put("running", AureonLocationService.running);
+        ret.put("lastAt", AureonLocationService.lastAt);
+        ret.put("lastErr", AureonLocationService.lastErr);
+        ret.put("lost", AureonLocationService.isLost(c));
+        ret.put("background", android.os.Build.VERSION.SDK_INT < 29
+                || androidx.core.content.ContextCompat.checkSelfPermission(c, android.Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED);
+        ret.put("permission", androidx.core.content.ContextCompat.checkSelfPermission(c, android.Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                || androidx.core.content.ContextCompat.checkSelfPermission(c, android.Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED);
+        call.resolve(ret);
+    }
+
+    /** Opens this app's system settings page (to set Location = "Allow all the time"). */
+    @PluginMethod
+    public void openAppSettings(PluginCall call) {
+        try {
+            Intent i = new Intent("android.settings.APPLICATION_DETAILS_SETTINGS", android.net.Uri.parse("package:" + getContext().getPackageName()));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(i);
+            call.resolve();
+        } catch (Throwable t) {
+            call.reject("Couldn't open settings: " + t.getMessage());
         }
     }
 

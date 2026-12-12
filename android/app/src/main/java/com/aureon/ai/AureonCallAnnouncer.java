@@ -89,7 +89,7 @@ final class AureonCallAnnouncer {
                     @Override public void run() {
                         synchronized (MAIN) { pendingGeneric = null; }
                         if (!ringing) return;
-                        if (AureonAwayMode.isActive(app)) { AureonAwayMode.onRinging(app, "", ""); return; }
+                        if (handledByAway(app, "", "")) return;
                         saveDiag(app, false, false, true);
                         announceOnce(app, "generic", "You have an incoming call");
                     }
@@ -105,7 +105,7 @@ final class AureonCallAnnouncer {
         String digits = number.replaceAll("[^0-9]", "");
         String name = lookupContactName(app, number);
         saveDiag(app, true, name != null, false);
-        if (AureonAwayMode.isActive(app)) { AureonAwayMode.onRinging(app, number, name == null ? "" : name); return; }   // away mode: Ava takes the call
+        if (handledByAway(app, number, name == null ? "" : name)) return;   // away mode / night screening: Ava takes the call
         String announcement = name != null
                 ? callLine(name)
                 : ("Incoming call from " + spellNumber(number));
@@ -122,19 +122,39 @@ final class AureonCallAnnouncer {
     }
 
     /** Speak once per (ring, caller): the static receiver AND the service receiver both fire for one ring. */
-    private static synchronized boolean announceOnce(Context app, String key, String text) {
+    private static synchronized boolean announceOnce(Context app, String key, String text) { return announceOnce(app, key, null, null, text); }
+
+    /** firstPart/fullFallbackText non-null: speak firstPart alone first, release the held call the instant it finishes, THEN
+     *  speak the rest (the full remaining text) - so a call is only held for one short word, not the whole announcement. */
+    private static synchronized boolean announceOnce(Context app, String key, String firstPart, String fullFallbackText, String text) {
         long now = System.currentTimeMillis();
         if (key.equals(lastSpokenKey) && now - lastSpokenAt < 8000) return false;
         if ("generic".equals(key) && !lastSpokenKey.isEmpty() && now - lastSpokenAt < 12000) return false;   // the name was already said
         lastSpokenKey = key;
         lastSpokenAt = now;
         if (!"generic".equals(key) && !"private".equals(key)) AureonRepeatCaller.onRing(app, key);   // 3rd call from the same number in 10 min = loud ring
-        speak(app, text);
+        if (firstPart != null) speakSplit(app, firstPart, fullFallbackText, text); else speak(app, text);
         return true;
     }
 
-    /** "Rahul, Rahul is calling": the name is the very first word (so it is heard even over a ringtone) and it is said twice. */
-    private static String callLine(String name) { return name + ", " + name + " is calling"; }
+    /** "Rahul, Rahul, Rahul is calling": the name is the very first word and said three times (so it is heard even if the ringtone starts under it). */
+    private static String callLine(String name) { return name + ", " + name + ", " + name + " is calling"; }   // v59: said THREE times, not two
+
+    /** Does Ava (not the normal ring + name announcement) take this call? Away window first, then the owner's night screening. */
+    private static boolean handledByAway(Context app, String number, String name) {
+        if (AureonAwayMode.isActive(app)) { AureonAwayMode.onRinging(app, number, name); return true; }
+        try {
+            if (AureonAwayMode.nightSessionActive()) return true;   // already screening THIS ring: never let the normal announcer start as well
+            String digits = number == null ? "" : number.replaceAll("[^0-9]", "");
+            String key = digits.isEmpty() ? "" : callKey(digits, number);
+            if (AureonNightMode.shouldScreen(app, name, key, !digits.isEmpty())) {
+                if (!key.isEmpty()) AureonRepeatCaller.record(app, key);   // screened rings still count towards "keeps calling"
+                AureonAwayMode.onRingingNight(app, number, name);
+                return true;
+            }
+        } catch (Throwable ignored) { }
+        return false;
+    }
 
     /** Same caller = same key, whether the number arrives as +91 98765 43210, 098765 43210 or 9876543210 (last 10 digits). */
     private static String callKey(String digits, String raw) {
@@ -241,9 +261,19 @@ final class AureonCallAnnouncer {
                     final Context app = appContext.getApplicationContext();
                     sharedEngine.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                         @Override public void onStart(String utteranceId) { markSpoke(app); noteLatency(app); }
-                        @Override public void onStop(String utteranceId, boolean interrupted) { if ("aureon_call_announce".equals(utteranceId)) fireScreenDone(); }
-                        @Override public void onError(String utteranceId) { releaseAudio(app); if ("aureon_call_announce".equals(utteranceId)) { fireScreenDone(); startAnswerListening(app); } }
+                        @Override public void onStop(String utteranceId, boolean interrupted) {
+                            if ("aureon_call_announce".equals(utteranceId) || "aureon_call_announce_part1".equals(utteranceId)) fireScreenDone();
+                        }
+                        @Override public void onError(String utteranceId) {
+                            // v60: "part1" = just the name once, spoken while the call is still held (ringtone not started yet).
+                            // Finishing it - even with an error - releases the call AT ONCE and the rest of the line (the two
+                            // more repeats) plays over the ringtone, instead of holding the call for all three repeats.
+                            if ("aureon_call_announce_part1".equals(utteranceId)) { fireScreenDone(); speakRestIfAny(app); return; }
+                            releaseAudio(app);
+                            if ("aureon_call_announce".equals(utteranceId)) { fireScreenDone(); startAnswerListening(app); }
+                        }
                         @Override public void onDone(String utteranceId) {
+                            if ("aureon_call_announce_part1".equals(utteranceId)) { fireScreenDone(); speakRestIfAny(app); return; }
                             releaseAudio(app);
                             if ("aureon_call_announce".equals(utteranceId)) { fireScreenDone(); startAnswerListening(app); }
                         }
@@ -264,6 +294,7 @@ final class AureonCallAnnouncer {
     private static volatile boolean listening = false;
     private static long listenStartedAt = 0;
     private static int listenTry = 0;
+    private static volatile boolean onDeviceUnavailable = false;   // set once an on-device try errors with LANGUAGE_UNAVAILABLE/NOT_SUPPORTED, so we stop wasting retries on it for this ring
     private static boolean micHeld = false;
     private static final long LISTEN_MAX_MS = 45000;
 
@@ -275,15 +306,15 @@ final class AureonCallAnnouncer {
     /** A new ring begins: clear the last listening record and make sure listening starts even if the announcement never finishes. */
     private static void beginRing(final Context app) {
         if (ringing) return;
-        dp(app).edit().putBoolean("lStarted", false).putString("lHeard", "").putString("lAct", "").putInt("lErr", 0).putLong("lat", 0).apply();
+        dp(app).edit().putBoolean("lStarted", false).putString("lHeard", "").putString("lAct", "").putInt("lErr", 0).putLong("lat", 0).putLong("screenAt", 0).apply();
         MAIN.postDelayed(new Runnable() { @Override public void run() { if (ringing && !listening) startAnswerListening(app); } }, 4500);
     }
 
     static void startAnswerListening(final Context app) {
-        if (AureonAwayMode.isActive(app)) return;
+        if (AureonAwayMode.isActive(app) || AureonAwayMode.nightSessionActive()) return;
         MAIN.post(new Runnable() { @Override public void run() {
             if (!ringing || listening) return;
-            listening = true; listenStartedAt = System.currentTimeMillis(); listenTry = 0;
+            listening = true; listenStartedAt = System.currentTimeMillis(); listenTry = 0; onDeviceUnavailable = false;
             holdMic();
             setLBool(app, "lStarted", true);
             listenOnce(app);
@@ -312,7 +343,7 @@ final class AureonCallAnnouncer {
         killRecognizer();
         try {
             // try 1-2: the phone's offline recognizer (fast); later tries alternate with the online one. Languages alternate English / Hindi.
-            boolean offline = listenTry <= 2 || listenTry % 2 == 1;
+            boolean offline = (listenTry <= 2 || listenTry % 2 == 1) && !onDeviceUnavailable;
             boolean onDevice = offline && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(app);
             answerRecognizer = onDevice ? SpeechRecognizer.createOnDeviceSpeechRecognizer(app) : SpeechRecognizer.createSpeechRecognizer(app);
             answerRecognizer.setRecognitionListener(new RecognitionListener() {
@@ -325,6 +356,8 @@ final class AureonCallAnnouncer {
                 @Override public void onError(int error) {
                     dp(app).edit().putInt("lErr", error).apply();
                     if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) { stopAnswerListening(); return; }
+                    // this phone has no offline pack for the language just tried: stop wasting retries on it for the rest of this ring
+                    if (error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE || error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED) onDeviceUnavailable = true;
                     // 8 = another app / the wake-word listener still holds the mic: wait a little longer; 6, 7 = silence: go again at once
                     long delay = error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ? 800 : (error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT || error == SpeechRecognizer.ERROR_NO_MATCH ? 120 : 500);
                     retryListen(app, delay);
@@ -487,9 +520,47 @@ final class AureonCallAnnouncer {
         });
     }
 
+    private static volatile String pendingRest;   // the remainder to speak right after "part1", set by speakSplit() and consumed by speakRestIfAny()
+
+    /** Speaks firstPart alone (id "aureon_call_announce_part1"); its onDone/onStop/onError releases the held call and then
+     *  speaks restText (id "aureon_call_announce", same as a normal single-part announcement from here on). Only the already-warm
+     *  shared engine gets this treatment; the rare case where TTS was not warmed up yet falls back to speaking fullFallbackText
+     *  as ONE line (like before v60) rather than risk the extra complexity on a path that is already slow either way. */
+    private static void speakSplit(Context appContext, String firstPart, String fullFallbackText, String restText) {
+        warmUp(appContext);
+        prepareAudio(appContext);
+        if (sharedEngineReady) {
+            pendingRest = restText;
+            applyAvaVoice(sharedEngine, firstPart.matches("(?s).*[\\u0900-\\u097F].*") ? "hi" : "en");
+            int r = sharedEngine.speak(firstPart, TextToSpeech.QUEUE_FLUSH, null, "aureon_call_announce_part1");
+            if (r == TextToSpeech.SUCCESS) return;
+            pendingRest = null;
+            markDiag(appContext, "speakError", r);
+            resetEngine(appContext);
+        }
+        speak(appContext, fullFallbackText);
+    }
+
+    /** Runs after "part1" (the held, single-word part) is done: queues the rest of the line, or - if that is not possible for
+     *  any reason - just moves on as if the whole announcement were finished. */
+    private static void speakRestIfAny(Context appContext) {
+        String rest = pendingRest;
+        pendingRest = null;
+        if (rest != null && sharedEngineReady) {
+            applyAvaVoice(sharedEngine, rest.matches("(?s).*[\\u0900-\\u097F].*") ? "hi" : "en");
+            int r = sharedEngine.speak(rest, TextToSpeech.QUEUE_ADD, null, "aureon_call_announce");
+            if (r == TextToSpeech.SUCCESS) return;
+        }
+        releaseAudio(appContext);
+        startAnswerListening(appContext);
+    }
+
 
     /** Called by AureonCallScreeningService the moment Android announces an incoming call (with the number). */
     static void onScreenedCall(final Context app, String number) { onScreenedCall(app, number, null); }
+
+    /** Marks that Android's call screening really reached Aureon for this ring (regardless of whether a name was spoken). */
+    static void noteScreenCalled(Context app) { dp(app).edit().putLong("screenAt", System.currentTimeMillis()).apply(); }
 
     /** Returns true when the name is being spoken and "onDone" will run when it is finished; false = nothing to wait for, let the call through now. */
     static boolean onScreenedCall(final Context app, String number, Runnable onDone) {
@@ -502,11 +573,17 @@ final class AureonCallAnnouncer {
         beginRing(app);
         ringing = true;                                           // the pickup / decline listener needs this
         MAIN.postDelayed(new Runnable() { @Override public void run() { ringing = false; } }, 60000);   // safety if the IDLE broadcast never comes
-        if (AureonAwayMode.isActive(app)) { AureonAwayMode.onRinging(app, num, name == null ? "" : name); return false; }
-        String line = name != null ? callLine(name)
-                : (digits.isEmpty() ? "Unknown number is calling" : ("Incoming call from " + spellNumber(num)));
+        if (handledByAway(app, num, name == null ? "" : name)) return false;
         screenDone = onDone;
-        boolean spoke = announceOnce(app, digits.isEmpty() ? "private" : callKey(digits, num), line);
+        boolean spoke;
+        if (name != null) {
+            // v60: say the name ALONE first and release the held call the instant that one word is done, so the ringtone
+            // can start right away; the remaining two repeats play over the ringtone instead of delaying it further.
+            spoke = announceOnce(app, callKey(digits, num), name, callLine(name), name + ", " + name + " is calling");
+        } else {
+            String line = digits.isEmpty() ? "Unknown number is calling" : ("Incoming call from " + spellNumber(num));
+            spoke = announceOnce(app, digits.isEmpty() ? "private" : callKey(digits, num), line);
+        }
         if (!spoke) { screenDone = null; return false; }
         return onDone != null;
     }
@@ -594,6 +671,7 @@ final class AureonCallAnnouncer {
             o.put("lStarted", p.getBoolean("lStarted", false)); o.put("lHeard", p.getString("lHeard", "")); o.put("lAct", p.getString("lAct", "")); o.put("lErr", p.getInt("lErr", 0));
             o.put("micSvc", AureonCallListenerService.micForeground);
             o.put("lat", p.getLong("lat", 0));
+            o.put("screenAt", p.getLong("screenAt", 0));
             o.put("ttsReady", sharedEngineReady);
             AudioManager am = (AudioManager) c.getApplicationContext().getSystemService(Context.AUDIO_SERVICE);
             if (am != null) {

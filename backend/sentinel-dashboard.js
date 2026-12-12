@@ -984,6 +984,17 @@ router.get('/proposals', (req, res) => res.json(proposals.map((p) => {
 
 router.get('/changes', (req, res) => res.json(changeLog));
 router.get('/summary', (req, res) => res.json(getSummary()));
+// v59: the owner's OWN registered phones (phone-locator.js). Opening Sentinel asks those phones to report more often for a few minutes.
+router.get('/phones', (req, res) => {
+  try { const L = require('./phone-locator'); L.touchLive(); res.json(L.list()); } catch (e) { res.json([]); }
+});
+// v60: lost / stolen phone. Both only touch phones the owner registered himself; this whole router is behind the owner session (+ 2FA step-up if enabled).
+router.post('/phones/lost', express.json({ limit: '2kb' }), (req, res) => {
+  try { const ok = require('./phone-locator').setLost(req.body && req.body.id, !!(req.body && req.body.on)); res.status(ok ? 200 : 404).json({ ok }); } catch (e) { res.status(500).json({ ok: false }); }
+});
+router.post('/phones/ring', express.json({ limit: '2kb' }), (req, res) => {
+  try { const ok = require('./phone-locator').ring(req.body && req.body.id); res.status(ok ? 200 : 404).json({ ok }); } catch (e) { res.status(500).json({ ok: false }); }
+});
 router.get('/events', (req, res) => res.json(events.slice(0, 60)));
 
 // ---------------- v12: deploy watch + rollback proposal ----------------
@@ -1240,6 +1251,11 @@ ${THEME_TAGS}
       ⚠️ SENTINEL_OWNER_CODE set nahi hai Render pe — ye page abhi kisi ke liye bhi locked nahi hai. Render → Environment me add karo.
     </div>
     <div class="summary-bar" id="summary"></div>
+    <div class="card" id="phones-card" style="margin:12px 0;display:none">
+      <h2 style="margin:0 0 8px">📍 Mere phones <span id="phones-live" style="font-size:11px;font-weight:400;opacity:.7"></span></h2>
+      <div id="phones"></div>
+      <div id="phones-msg" style="font-size:12px;opacity:.85;margin-top:6px"></div>
+    </div>
   </header>
 
   <div class="columns">
@@ -1561,8 +1577,71 @@ async function decide(id, action) {
   load();
 }
 
+function phoneAge(sec) {
+  if (sec == null) return 'abhi tak koi location nahi aayi';
+  if (sec < 45) return 'abhi (live)';
+  if (sec < 3600) return Math.round(sec / 60) + ' min pehle';
+  if (sec < 86400) return Math.round(sec / 3600) + ' ghante pehle';
+  return Math.round(sec / 86400) + ' din pehle';
+}
+function phoneTrail(tr) {
+  if (!tr || tr.length < 2) return '';
+  var minLa = 90, maxLa = -90, minLo = 180, maxLo = -180;
+  tr.forEach(function (p) { minLa = Math.min(minLa, p.lat); maxLa = Math.max(maxLa, p.lat); minLo = Math.min(minLo, p.lng); maxLo = Math.max(maxLo, p.lng); });
+  var dLa = Math.max(maxLa - minLa, 0.0005), dLo = Math.max(maxLo - minLo, 0.0005), W = 240, H = 90, pad = 8;
+  var pts = tr.map(function (p) { return (pad + (p.lng - minLo) / dLo * (W - 2 * pad)).toFixed(1) + ',' + (H - pad - (p.lat - minLa) / dLa * (H - 2 * pad)).toFixed(1); });
+  var last = pts[pts.length - 1].split(',');
+  return '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="90" style="margin-top:8px;background:rgba(255,255,255,.04);border-radius:8px"><polyline points="' + pts.join(' ') + '" fill="none" stroke="#d4af37" stroke-width="1.5" opacity=".7"/><circle cx="' + last[0] + '" cy="' + last[1] + '" r="4" fill="#6fdc8c"/></svg>';
+}
+function phoneButtons(d) {
+  var bs = 'background:none;border:1px solid rgba(255,255,255,.25);color:inherit;border-radius:10px;padding:8px 12px;font-size:13px;cursor:pointer';
+  return (d.lost ? '<div style="font-size:12px;color:#ff8a8a;margin-top:6px">🚨 LOST MODE ON: phone har 15 sec location bhej raha hai (48 ghante tak)</div>' : '') +
+    (d.ringing ? '<div style="font-size:12px;margin-top:6px;opacity:.85">🔔 Bajne ka command bhej diya, phone ke agle report par bajega</div>' : '') +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">' +
+    '<button type="button" data-phone-act="ring" data-id="' + esc(d.id) + '" style="' + bs + '">🔔 Phone ko bajao</button>' +
+    '<button type="button" data-phone-act="lost" data-on="' + (d.lost ? '0' : '1') + '" data-id="' + esc(d.id) + '" style="' + bs + (d.lost ? '' : ';border-color:#ff8a8a') + '">' + (d.lost ? 'Lost mode band karo' : '🚨 Phone kho gaya: Lost mode ON') + '</button></div>';
+}
+function wirePhoneButtons() {
+  var msg = document.getElementById('phones-msg');
+  Array.prototype.forEach.call(document.querySelectorAll('#phones [data-phone-act]'), function (b) {
+    b.addEventListener('click', async function () {
+      var act = b.getAttribute('data-phone-act'), id = b.getAttribute('data-id');
+      b.disabled = true;
+      try {
+        var r = await authFetch(API + '/phones/' + act, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: id, on: b.getAttribute('data-on') === '1' }) });
+        var j = await r.json().catch(function () { return {}; });
+        msg.textContent = j.ok ? (act === 'ring' ? 'Command bhej diya: phone ke agle report par alarm bajega (Lost mode ON ho to ~15 sec, warna ~1 min).' : 'Theek hai.') : 'Nahi hua (phone nahi mila).';
+      } catch (e) { msg.textContent = 'Nahi hua: ' + e.message; }
+      b.disabled = false; loadPhones();
+    });
+  });
+}
+function renderPhones(list) {
+  var card = document.getElementById('phones-card');
+  if (!list || !list.length) { card.style.display = 'none'; return; }
+  card.style.display = '';
+  var anyLive = list.some(function (d) { return d.ageSec != null && d.ageSec < 45; });
+  document.getElementById('phones-live').textContent = anyLive ? '● live' : '';
+  document.getElementById('phones').innerHTML = list.map(function (d) {
+    var l = d.last;
+    if (!l) return '<div class="row" style="padding:8px 0"><div><div class="name">' + esc(d.name) + '</div><div style="font-size:12px;opacity:.7">Phone me Aureon > Away mode > "Phone ki location" se location sharing chalu karo.</div></div></div>';
+    var src = l.src === 'gps' ? 'GPS' : (l.src === 'network' ? 'Cell tower / Wi-Fi' : (l.src === 'fused' ? 'GPS + network' : esc(l.src)));
+    var maps = 'https://www.google.com/maps?q=' + l.lat + ',' + l.lng;
+    return '<div style="padding:10px 0;border-top:1px solid rgba(255,255,255,.08)"><div class="row"><div><div class="name">' + esc(d.name) + '</div>' +
+      '<div style="font-size:12px;opacity:.85">' + src + ' · ±' + esc(l.acc) + ' m · ' + phoneAge(d.ageSec) + (l.bat >= 0 ? ' · 🔋' + esc(l.bat) + '%' : '') + '</div>' +
+      '<div style="font-size:12px;opacity:.6">' + l.lat + ', ' + l.lng + '</div></div>' +
+      '<a class="sec-link" href="' + maps + '" target="_blank" rel="noopener noreferrer" style="white-space:nowrap">Maps me kholo →</a></div>' + phoneTrail(d.trail) + phoneButtons(d) + '</div>';
+  }).join('');
+  wirePhoneButtons();
+}
+async function loadPhones() {
+  try { renderPhones(await authFetch(API + '/phones').then(function (r) { return r.json(); })); } catch (e) { /* optional card */ }
+}
+
 load();
+loadPhones();
 setInterval(load, 10000);
+setInterval(loadPhones, 10000);
 </script>
 <script src="/api/ava/widget.js"></script>
 </body>

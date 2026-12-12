@@ -121,8 +121,10 @@ public final class OfflineVoiceCommandEngine {
         if (requireRinging && !AureonCallAnnouncer.isRinging()) return false;
         String t = lower.replaceAll("[^\\p{L}\\p{N} ]", " ").trim().replaceAll("\\s+", " ");
         if (t.isEmpty() || t.split(" ").length > 5) return false;
+        // "उठा" (prefix of उठाओ/उठा लो/उठा दो/उठा ले) and "पिक" (prefix of पिकअप/पिक अप) match as substrings, since the on-device
+        // Hindi recognizer's transliteration of these spoken words varies (extra/missing vowels) more than the first syllables do.
         return containsAny(t, "pickup", "pick up", "picup", "uthao", "utha lo", "utha do", "utha le", "uthalo",
-                "answer", "receive", "recieve", "attend", "haan bolo", "उठाओ", "उठा लो", "उठा दो", "रिसीव", "पिकअप", "पिक अप");
+                "answer", "receive", "recieve", "attend", "haan bolo", "उठा", "रिसीव", "पिक");
     }
     /** "decline", "reject", "cut", "kat", "kaat do", "call kaat do", "mat uthao"... - ONLY while a call is really ringing. */
     static boolean isDeclineCommand(String raw) { return isDeclineCommand(raw, true); }
@@ -136,6 +138,10 @@ public final class OfflineVoiceCommandEngine {
             if (x.equals("kat") || x.equals("kaat") || x.equals("cut") || x.equals("reject") || x.equals("decline") || x.equals("disconnect")
                     || x.equals("\u0915\u093e\u091f") || x.equals("\u0915\u091f") || x.equals("\u0930\u093f\u091c\u0947\u0915\u094d\u091f") || x.equals("\u0921\u093f\u0915\u094d\u0932\u093e\u0907\u0928")) return true;
         }
+        // Devanagari SUBSTRING check (not exact word): the recognizer's transliteration of a spoken word varies more in
+        // its middle vowels than in its first syllables (seen in practice: "\u0921\u093f\u0915\u094d\u0932\u093f\u0928" spoken for "decline"
+        // instead of the exact "\u0921\u093f\u0915\u094d\u0932\u093e\u0907\u0928" above). "\u0915\u093e\u091f"/"\u0915\u091f" are already covered exactly above.
+        if (containsAny(t, "\u0921\u093f\u0915\u094d\u0932", "\u0930\u093f\u091c\u0947")) return true;
         return containsAny(t, "hang up", "hangup", "mat uthao", "nahi uthana", "nahi uthani", "call kat", "call kaat", "phone kat", "phone kaat",
                 "\u092e\u0924 \u0909\u0920\u093e\u0913", "\u0928\u0939\u0940\u0902 \u0909\u0920\u093e\u0928\u093e");
     }
