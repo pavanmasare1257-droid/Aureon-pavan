@@ -93,6 +93,10 @@ app.use('/api/skills', skills.createRouter({ express, verifyAuth, getDb: () => d
 const { router: cyberCoreRouter, setAICallback: setCyberCoreAI } = require('./cybercore/routes');
 setCyberCoreAI((prompt) => require('./llm-text').text(prompt, { maxTokens: 1500 }));
 app.use('/api/cybercore', verifyAuth, cyberCoreRouter);
+// WebQA: authorized website QA automation (crawl, form-test, perf, screenshots) via a real
+// headless browser (Playwright). Needs `npm install` + `npx playwright install chromium`
+// inside backend/webqa first — see backend/webqa/WEBQA-README.md.
+app.use('/api/webqa', verifyAuth, require('./webqa/routes').router);
 // Aureon Medical (Phase 1): informational health-chat mode with a red-flag emergency detector
 // that runs before any AI call. NOT a diagnosis/prescription engine — see
 // backend/medical/MEDICAL-README.md for the safety boundary this is built around.

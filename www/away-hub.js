@@ -450,6 +450,75 @@
         } catch (e) { t7.textContent = ''; }
       };
       paint7();
+
+      // "Jin phones pe maine login/save kiya" — every registered phone (this one and others), always
+      // visible here, with its last known location, how long ago, and Lost mode / Ring it / Remove per phone.
+      var c8 = el('div', CARD), list8 = el('div', 'font-size:13px;line-height:1.7;margin:8px 0');
+      c8.appendChild(el('div', 'font-weight:600;margin-bottom:4px', E('My registered phones', 'Mere saved phones')));
+      c8.appendChild(el('div', 'font-size:12px;opacity:.7;margin-bottom:4px', E(
+        "Every phone where you tapped \"Connect this phone and start\" above, logged in with this same account. Always shows each phone's last known location here, from any other phone/computer.",
+        'Har wo phone jaha upar "Is phone ko jodo aur chalu karo" dabaya, isi account se login karke. Yaha hamesha har phone ki last known location dikhti hai, kisi bhi dusre phone/computer se.')));
+      c8.appendChild(list8); body.appendChild(c8);
+      var fmtAge8 = function (sec) {
+        if (sec == null) return E('no location yet', 'abhi tak location nahi aayi');
+        if (sec < 90) return E('just now', 'abhi');
+        if (sec < 3600) return Math.round(sec / 60) + ' ' + E('min ago', 'min pehle');
+        if (sec < 86400) return Math.round(sec / 3600) + ' ' + E('hr ago', 'ghante pehle');
+        return Math.round(sec / 86400) + ' ' + E('days ago', 'din pehle');
+      };
+      var paint8 = async function () {
+        list8.textContent = E('Loading…', 'Load ho raha hai…');
+        try {
+          var r8 = await fetch(base() + '/api/phoneloc/mine', { method: 'GET', headers: await authHeaders() });
+          var j8 = await r8.json().catch(function () { return {}; });
+          if (!r8.ok) throw new Error(j8.error || ('Server error (' + r8.status + ')'));
+          var devices = j8.devices || [];
+          list8.textContent = '';
+          if (!devices.length) { list8.textContent = E('No phones registered yet — use "Connect this phone and start" above on each phone.', 'Abhi koi phone register nahi hua — har phone pe upar wala "jodo aur chalu karo" button dabao.'); return; }
+          devices.forEach(function (d) {
+            var row = el('div', 'border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:8px;margin:6px 0');
+            var line1 = el('div', 'font-weight:600', d.name + (d.live ? ' 🟢' : '') + (d.lost ? ' 🚨 ' + E('LOST', 'KHO GAYA') : ''));
+            var locText = d.last
+              ? (E('Location: ', 'Location: ') + d.last.lat.toFixed(5) + ', ' + d.last.lng.toFixed(5) + '  (' + fmtAge8(d.ageSec) + ')')
+              : E('No location reported yet.', 'Abhi tak location nahi mili.');
+            var line2 = el('div', 'font-size:12px;opacity:.8;margin:2px 0', locText);
+            var mapLink = null;
+            if (d.last) { mapLink = document.createElement('a'); mapLink.href = 'https://maps.google.com/?q=' + d.last.lat + ',' + d.last.lng; mapLink.target = '_blank'; mapLink.rel = 'noopener'; mapLink.textContent = E('Open in Maps', 'Maps me kholo'); mapLink.style.cssText = 'color:#6fb3ff;font-size:12px'; }
+            var btns = el('div', 'display:flex;gap:6px;flex-wrap:wrap;margin-top:6px');
+            btns.appendChild(button(d.lost ? E('Turn off Lost mode', 'Lost mode band karo') : E('Lost mode', 'Lost mode chalu karo'), async function (b) {
+              b.disabled = true;
+              try {
+                var res = await fetch(base() + '/api/phoneloc/lost', { method: 'POST', headers: await authHeaders(), body: JSON.stringify({ id: d.id, on: !d.lost }) });
+                var jj = await res.json().catch(function () { return {}; });
+                if (!res.ok) throw new Error(jj.error || ('Server error (' + res.status + ')'));
+              } catch (e) { alert(String((e && e.message) || e)); }
+              paint8();
+            }));
+            btns.appendChild(button(E('Ring it', 'Phone ko bajao'), async function (b) {
+              b.disabled = true;
+              try {
+                var res = await fetch(base() + '/api/phoneloc/ring', { method: 'POST', headers: await authHeaders(), body: JSON.stringify({ id: d.id }) });
+                var jj = await res.json().catch(function () { return {}; });
+                if (!res.ok) throw new Error(jj.error || ('Server error (' + res.status + ')'));
+                b.textContent = E('Ring sent ✓ (next check-in)', 'Bhej diya ✓ (agla check-in pe)');
+              } catch (e) { alert(String((e && e.message) || e)); b.disabled = false; }
+            }));
+            btns.appendChild(button(E('Remove', 'Hatao'), async function (b) {
+              if (!confirm(E('Remove this phone from your account? It will stop reporting location.', 'Is phone ko account se hatao? Location report karna band ho jayega.'))) return;
+              b.disabled = true;
+              try {
+                var res = await fetch(base() + '/api/phoneloc/remove', { method: 'POST', headers: await authHeaders(), body: JSON.stringify({ id: d.id }) });
+                var jj = await res.json().catch(function () { return {}; });
+                if (!res.ok) throw new Error(jj.error || ('Server error (' + res.status + ')'));
+              } catch (e) { alert(String((e && e.message) || e)); }
+              paint8();
+            }));
+            row.appendChild(line1); row.appendChild(line2); if (mapLink) row.appendChild(mapLink); row.appendChild(btns);
+            list8.appendChild(row);
+          });
+        } catch (e) { list8.textContent = E('Error: ', 'Error: ') + String((e && e.message) || e); }
+      };
+      paint8();
     }
   }
 

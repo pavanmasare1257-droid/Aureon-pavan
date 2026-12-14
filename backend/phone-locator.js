@@ -119,6 +119,30 @@ function createRouter({ express, verifyAuth, isOwnerUid, persistFile, now }) {
     try { if (!(await owner(req, res))) return; res.json({ ok: true, devices: list(req.verifiedUid) }); } catch (e) { E_(res, 500, clean(e && e.message, 120)); }
   });
 
+  // Lost mode: reports every 15s for 48h, cannot be stopped from the lost phone itself — only from another
+  // logged-in session. This is how "phone kho gaya" recovery works once a phone is already registered.
+  router.post('/lost', verifyAuth, json, async (req, res) => {
+    try {
+      if (!(await owner(req, res))) return;
+      const d = devices.get(clean(req.body && req.body.id, 20));
+      if (!d || d.uid !== req.verifiedUid) return E_(res, 404, 'Phone nahi mila.');
+      const on = req.body && req.body.on !== false;
+      setLost(d.id, on, clock());
+      res.json({ ok: true, lost: on });
+    } catch (e) { E_(res, 500, clean(e && e.message, 120)); }
+  });
+
+  // Ring loudly (even on silent) — delivered once, on the phone's next location report.
+  router.post('/ring', verifyAuth, json, async (req, res) => {
+    try {
+      if (!(await owner(req, res))) return;
+      const d = devices.get(clean(req.body && req.body.id, 20));
+      if (!d || d.uid !== req.verifiedUid) return E_(res, 404, 'Phone nahi mila.');
+      ring(d.id, clock());
+      res.json({ ok: true });
+    } catch (e) { E_(res, 500, clean(e && e.message, 120)); }
+  });
+
   router.post('/remove', verifyAuth, json, async (req, res) => {
     try {
       if (!(await owner(req, res))) return;

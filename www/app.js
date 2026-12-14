@@ -38,7 +38,7 @@ function isAgentOn() {
   return $('toggle-agent') ? $('toggle-agent').checked : true;
 }
 
-const MODEL_LABELS = { openai: 'Fast', claude: 'Smart', gemini: 'Research', groq: 'Fastest', coding: 'Coding', claudecode: 'Code mode', local: 'Private' };
+const MODEL_LABELS = { openai: 'Fast', claude: 'Smart', gemini: 'Research', groq: 'Fastest', coding: 'Coding', claudecode: 'Code mode', local: 'Private', medical: 'Medical' };
 
 const $ = (id) => document.getElementById(id);
 // Line-icon helper (sprite lives at the top of index.html). Usage: el.innerHTML = ic('pin') + ' Pin'

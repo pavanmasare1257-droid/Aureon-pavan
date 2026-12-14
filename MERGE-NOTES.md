@@ -152,6 +152,70 @@ Lesson learned, noted for next time: a quick sample-check on a handful of files 
 proof of "fully merged" when two features were developed on the same files independently —
 worth a full file-by-file pass whenever that's suspected.
 
+## Update 6 — Phone locator: the missing "see all my registered phones" view
+
+You described exactly the intended design — a phone logs in with the owner's account and is
+"saved" (registered), and from then on its location is always visible from any other logged-in
+device. Checked the actual code: the backend already had this (register/report with the right
+ownership checks), **but two real pieces were missing**, now fixed:
+
+1. **Backend routes**: `setLost()` and `ring()` existed as functions in `phone-locator.js` but
+   had no HTTP route calling them — added `POST /api/phoneloc/lost` and `POST /api/phoneloc/ring`
+   (both owner-only, and only on a device that owner actually owns).
+2. **Frontend list view**: there was a card to make THIS phone start sharing, but nothing that
+   called `/api/phoneloc/mine` to show the list of all registered phones from another device —
+   added a new "My registered phones" card in `www/away-hub.js`, right below the existing one.
+   Shows each phone's name, last known lat/lng + how long ago, a "live now" indicator, a Google
+   Maps link, and three buttons per phone: Lost mode on/off, Ring it, Remove.
+
+Confirmed the Android side needed zero changes — `AureonLocationService.java` already reads
+`lost`/`ring` from the server's `/report` response and acts on them (notification update,
+`AureonRepeatCaller.forceAlarmRing()`), it just never had a server-side trigger to respond to
+until now.
+
+**Explicitly NOT built, and won't be**: looking up a phone's live location from just a phone
+number + IMEI + email, for a device that hasn't itself installed Aureon and registered with the
+owner's consent. That's not a missing feature — no legitimate app can do that (it requires
+telecom carrier-level network access, restricted to law enforcement with a warrant); anything
+that claims to is either spyware or non-functional. The registered-device flow above is the
+real, consensual equivalent, and is now fully wired end to end.
+
+## Update 7 — Aureon WebQA (authorized website bug-testing automation)
+
+New module, `backend/webqa/`, mounted at `/api/webqa` (same `verifyAuth` pattern). Uses a real
+headless browser (Playwright), not API scraping — real rendered pages, real console errors,
+real screenshots.
+
+- **`/crawl`**: same-origin-only crawl, bounded pages/depth. Per page: HTTP status, console/JS
+  errors, load time, a screenshot, every form found.
+- **`/form-test`**: fills one specific form with harmless placeholder data and submits it,
+  reports the outcome. Never auto-submits anything that looks destructive (delete/cancel/
+  unsubscribe) or sensitive (password/payment/OTP fields) — those are reported, not acted on.
+- **`/perf`**: real browser Navigation Timing numbers (TTFB, DOM-loaded, load event, transfer
+  bytes), not just wall-clock time.
+- **`/crawl/report`**: the crawl as a Markdown file. Dashboard: `webqa/dashboard.html`.
+
+Needs an extra install step this one time (not part of `npm install` for the rest of the repo):
+```bash
+cd backend/webqa && npm install && npx playwright install chromium
+```
+`/api/webqa/health` reports whether Playwright is actually installed, so you can tell at a
+glance if that step is still needed.
+
+**On the "games automation / memory-engine automation" ask that came with this**: declined.
+Generic memory-hooking/engine-hooking into a running game process is the same technique used
+to build game cheats (aimbots, wallhacks, resource hacks) — it's a ToS violation and ban risk
+on anything multiplayer/online, and the capability itself is the harmful part regardless of
+stated intent, so it's not something I build. WebQA above is the legitimate piece of that ask
+(website/bug-test automation); image-based automation for a specific single-player/offline
+game remains open if that's ever wanted, as a separate, much narrower feature.
+
+Everything here is syntax-checked (`node --check`) and the pure logic — `guards.js`'s
+same-origin/destructive/sensitive detection, `report.js`'s Markdown generation — is
+functionally tested with fake data. The actual Playwright browser calls (`crawlSite`,
+`testForm`, `measurePage`) can't be executed in this sandbox (no network to install Playwright's
+browser binary) — they'll run for real once you do the install step above in your Codespace.
+
 ## Next step
 Unzip this over your working copy (or push as a new commit), then in `backend/`:
 ```bash
