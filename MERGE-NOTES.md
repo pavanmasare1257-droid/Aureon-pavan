@@ -308,6 +308,38 @@ it was built as a standalone page, not part of the logged-in Capacitor app. So e
   port 8081" workaround isn't needed anymore). Once deployed: open
   `https://<your-render-url>/api/cybercore/dashboard` directly.
 
+## Update 12 — Doctor Mode: removed the floating 🩺 FAB
+
+You asked to remove the separate floating button and keep just the model-picker "Medical"
+entry. Removed the FAB creation (and its now-unused CSS rule) from `www/doctor.js` — the
+full-screen panel itself is untouched and still opens the same way, just only via
+`AureonDoctor.open()` from `medical-hub.js`'s model-picker hook, not an always-visible button.
+
+Also clarified, since you were looking at the wrong dashboards in your screenshots:
+`backend/sentinel-dashboard.js` (self-healing monitor) and `backend/security/` (SOC —
+protects Aureon's own backend, shows the *current viewer's* browser IP) are both pre-existing
+and unrelated to CyberCore. CyberCore's own dashboard is at `/api/cybercore/dashboard`. The
+phone-locator IP (Update 8) only shows inside the app itself, in the "My registered phones"
+card (open via typing "call report" in chat) — not in either of those two web dashboards.
+
+## Update 13 — CyberCore link added to the Sentinel dashboard
+
+Added `<a class="sec-link" href="/api/cybercore/dashboard">🛡️ CyberCore →</a>` next to the
+existing "Security Dashboard" / "Ava Desktop" links at the top of `sentinel-dashboard.js` —
+same pattern, just a third link. Opening Sentinel now gets you to CyberCore in one click
+instead of needing to know/type the URL.
+
+**Also found while checking this** (transparency, not a bug — nothing needs fixing):
+`sentinel-dashboard.js` already had its own built-in phone-tracking UI (`/api/sentinel/phones`,
+`/phones/lost`, `/phones/ring`, `phoneTrail()`/`phoneButtons()` rendering) — it was already part
+of the v60-update file I copied wholesale back in Update 2, I just hadn't noticed it. So Update
+6's "missing piece" (a UI to see registered phones + lost/ring) wasn't actually missing — it
+already existed as a web-dashboard view here; I built a second, independent one (the in-app
+"My registered phones" card in `away-hub.js`, reachable by typing "call report" in chat). Both
+now work side by side, pointed at the same underlying `phone-locator.js` data, with no conflict
+— one's a browser dashboard, one's inside the app — but it was genuinely redundant effort on my
+part, worth being upfront about.
+
 ## Next step
 Unzip this over your working copy (or push as a new commit), then in `backend/`:
 ```bash

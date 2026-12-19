@@ -242,7 +242,7 @@
   var els = {};
 
   var CSS = '\
-#adr-fab{position:fixed;right:14px;bottom:96px;z-index:99990;width:48px;height:48px;border-radius:50%;border:0;background:#b8860b;color:#fff;font-size:22px;box-shadow:0 4px 14px rgba(0,0,0,.25)}\
+\
 #adr{position:fixed;inset:0;z-index:99999;background:#fffdf6;color:#1d1a12;display:none;flex-direction:column;font-family:system-ui,sans-serif;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}\
 #adr.on{display:flex}\
 #adr *{box-sizing:border-box}\
@@ -433,12 +433,8 @@
     st.textContent = CSS;
     document.head.appendChild(st);
 
-    var fab = document.createElement('button');
-    fab.id = 'adr-fab';
-    fab.textContent = '🩺';
-    fab.setAttribute('aria-label', 'Aureon Doctor');
-    fab.onclick = open;
-    document.body.appendChild(fab);
+    // Floating FAB removed — this panel is now only opened via the chat's model picker
+    // ("Medical" entry, see www/medical-hub.js calling AureonDoctor.open()).
 
     panel = document.createElement('div');
     panel.id = 'adr';
