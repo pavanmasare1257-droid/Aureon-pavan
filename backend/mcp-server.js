@@ -27,9 +27,11 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true, openWorldHint: false } },
   { name: 'automations_list', description: 'List the owner\'s Aureon automations (name, on/off, trigger, last run result). Read-only.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true, openWorldHint: false } },
+  { name: 'phone_locations', description: "List the owner's own registered phones (the ones they connected in Aureon Sentinel's Phone location screen) with each phone's last known GPS location, battery level, and how long ago it last checked in. Read-only. Only ever the owner's own devices, never a third party's.",
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true, openWorldHint: false } },
 ];
 
-function createMcp({ express, verifyAuth, getDb, gmailCore, getTwin, now }) {
+function createMcp({ express, verifyAuth, getDb, gmailCore, getTwin, phoneLoc, now }) {
   const clock = now || Date.now;
   const calls = new Map(); // uid -> [timestamps]
   const mcpDoc = (db, uid) => db.collection('users').doc(String(uid)).collection('integrations').doc('mcp');
@@ -102,6 +104,18 @@ function createMcp({ express, verifyAuth, getDb, gmailCore, getTwin, now }) {
           const q = await db.collection('automations').where('uid', '==', uid).get();
           const rows = []; q.forEach((x) => { const a = x.data(); rows.push({ name: cut(a.name, 80), enabled: !!a.enabled, trigger: a.trigger && a.trigger.type, lastRun: a.lastRun ? { ok: !!a.lastRun.ok, at: a.lastRun.at, text: cut(a.lastRun.text, 200) } : null }); });
           return text({ automations: rows.slice(0, 50) });
+        }
+        case 'phone_locations': {
+          if (!phoneLoc || typeof phoneLoc.list !== 'function') return toolErr('Phone locator module not wired.');
+          const devices = phoneLoc.list(uid) || [];
+          return text({
+            devices: devices.map((d) => ({
+              name: d.name,
+              lastLocation: d.last ? { lat: d.last.lat, lng: d.last.lng, ageSec: d.ageSec } : null,
+              batteryPct: d.last && typeof d.last.bat === 'number' && d.last.bat >= 0 ? d.last.bat : null,
+              live: !!d.live, lost: !!d.lost
+            }))
+          });
         }
         default: return toolErr('Unknown tool: ' + cut(name, 40));
       }

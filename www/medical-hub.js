@@ -15,19 +15,34 @@
 
   function base() { return String((typeof state !== 'undefined' && state.backendUrl) || 'https://aureone.onrender.com').replace(/\/$/, ''); }
 
+  // Picking "Medical" in the model picker now opens Aureon Doctor's own richer panel
+  // (backend/doctor.js + www/doctor.js — RAG citations, client-side instant red-flag check,
+  // intake form, hand-off summary) instead of routing through this simpler chat-mode path.
+  // state.model is switched right back to whatever it was before, since Medical is a panel,
+  // not a persistent chat mode. This file's chatIntent() stays as a fallback only for the
+  // rare case AureonDoctor hasn't loaded.
+  var prevModel = null;
   function watchModelSwitch() {
     if (typeof state === 'undefined') return;
     if (state.model !== lastModel) {
       var enteringMedical = state.model === 'medical' && lastModel !== null;
-      lastModel = state.model;
-      if (enteringMedical && typeof addMessage === 'function') {
-        var seen = false;
-        try { seen = localStorage.getItem(SEEN_DISCLAIMER_KEY) === '1'; } catch (e) {}
-        if (!seen) {
-          addMessage('ai', '🩺 Medical mode chosen. Ye general health information deti hai, doctor jaisi detail ke saath — lekin diagnosis confirm nahi karti, dawai ki dose nahi deti. Emergency jaisa kuch lage to turant emergency care lena. Apni actual health ke liye doctor se zaroor confirm karo.');
-          try { localStorage.setItem(SEEN_DISCLAIMER_KEY, '1'); } catch (e) {}
+      if (enteringMedical) {
+        if (window.AureonDoctor && typeof window.AureonDoctor.open === 'function') {
+          window.AureonDoctor.open();
+          state.model = prevModel || 'local';
+          if (typeof $ === 'function') { try { $('model-pill').textContent = MODEL_LABELS[state.model]; } catch (e) {} }
+        } else if (typeof addMessage === 'function') {
+          var seen = false;
+          try { seen = localStorage.getItem(SEEN_DISCLAIMER_KEY) === '1'; } catch (e) {}
+          if (!seen) {
+            addMessage('ai', '🩺 Medical mode chosen. Ye general health information deti hai, doctor jaisi detail ke saath — lekin diagnosis confirm nahi karti, dawai ki dose nahi deti. Emergency jaisa kuch lage to turant emergency care lena. Apni actual health ke liye doctor se zaroor confirm karo.');
+            try { localStorage.setItem(SEEN_DISCLAIMER_KEY, '1'); } catch (e) {}
+          }
         }
+      } else {
+        prevModel = state.model;
       }
+      lastModel = state.model;
     }
     setTimeout(watchModelSwitch, 400);
   }

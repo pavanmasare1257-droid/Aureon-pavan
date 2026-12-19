@@ -64,14 +64,23 @@ function ring(id, now) {
   d.ringUntil = (now || Date.now()) + RING_MS; return true;
 }
 
-function applyReport(d, b, now) {
+/** Best-effort client IP from the request — informational only (ISP/approx city level via
+ *  whatever lookup you add client-side if any; this itself just records the address seen by
+ *  the server, which on Render is the real client IP since trust proxy is set to 1 hop). */
+function ipFromReq(req) {
+  if (!req) return null;
+  const xf = String(req.headers && req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  return xf || (req.ip || (req.connection && req.connection.remoteAddress) || null) || null;
+}
+
+function applyReport(d, b, now, ip) {
   const lat = Number(b.lat), lng = Number(b.lng);
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180 || (lat === 0 && lng === 0)) return 'bad position';
   const acc = Math.max(0, Math.min(100000, Math.round(Number(b.acc) || 0)));
   const bat = Number.isFinite(Number(b.bat)) ? Math.max(0, Math.min(100, Math.round(Number(b.bat)))) : -1;
   let at = now; const fixAt = Number(b.fixAt);
   if (Number.isFinite(fixAt) && fixAt <= now + 60000 && fixAt >= now - 24 * 3600 * 1000) at = fixAt;   // the time the phone got the fix (device clock, sanity-checked)
-  d.last = { lat: Math.round(lat * 1e6) / 1e6, lng: Math.round(lng * 1e6) / 1e6, acc, src: SRC[String(b.src)] || 'unknown', bat, at, receivedAt: now };
+  d.last = { lat: Math.round(lat * 1e6) / 1e6, lng: Math.round(lng * 1e6) / 1e6, acc, src: SRC[String(b.src)] || 'unknown', bat, at, receivedAt: now, ip: ip || null };
   const tl = d.trail || (d.trail = []), p = tl[tl.length - 1];
   if (!p || metersBetween(p, d.last) > 20 || now - p.at > 5 * 60000) { tl.push({ lat: d.last.lat, lng: d.last.lng, at }); if (tl.length > TRAIL_MAX) tl.shift(); }
   return '';
@@ -107,7 +116,7 @@ function createRouter({ express, verifyAuth, isOwnerUid, persistFile, now }) {
       const t = clock();
       const fast = d.liveUntil > t || (d.lostUntil || 0) > t;
       if (t - (d.lastReportAt || 0) < MIN_GAP_MS) return res.json({ ok: true, live: fast, nextSec: fast ? 15 : 60, skipped: true });
-      const bad = applyReport(d, req.body || {}, t);
+      const bad = applyReport(d, req.body || {}, t, ipFromReq(req));
       if (bad) return E_(res, 400, bad);
       d.lastReportAt = t; save(false);
       const doRing = (d.ringUntil || 0) > t; if (doRing) d.ringUntil = 0;   // one-shot: the phone rings once per tap

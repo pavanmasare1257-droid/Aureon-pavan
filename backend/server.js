@@ -26,6 +26,14 @@ const app = express();
 // Render sits behind one proxy hop: trust exactly that, so req.ip is the real client address.
 app.set('trust proxy', 1);
 app.use(cors());
+// Aureon Doctor Mode: RAG-backed medical info assistant with client+server red-flag
+// detection, citation-only guideline answers, admin-gated knowledge upload. Self-contained
+// router (handles its own express.json() per-route) — mounted here per its own INSTALL.txt,
+// before the global json/security-guard middleware below. See backend/redflags.js for the
+// emergency patterns and backend/doctor-admin.html for the knowledge-upload page
+// (https://<your-render-url>/api/doctor/admin, needs ADMIN_KEY env var).
+const doctor = require('./doctor');
+app.use(doctor.router);
 app.use(security.guard);      // IP block-list, rate-limit, URL signatures
 // GitHub webhook needs the RAW body for signature checking, so it is mounted before express.json()
 app.post('/api/security/github-webhook', express.raw({ type: '*/*', limit: '5mb' }), security.githubWebhook);
@@ -92,7 +100,7 @@ app.use('/api/skills', skills.createRouter({ express, verifyAuth, getDb: () => d
 // new API key needed. See backend/cybercore/CYBERCORE-README.md.
 const { router: cyberCoreRouter, setAICallback: setCyberCoreAI } = require('./cybercore/routes');
 setCyberCoreAI((prompt) => require('./llm-text').text(prompt, { maxTokens: 1500 }));
-app.use('/api/cybercore', verifyAuth, cyberCoreRouter);
+app.use('/api/cybercore', cyberCoreRouter);
 // WebQA: authorized website QA automation (crawl, form-test, perf, screenshots) via a real
 // headless browser (Playwright). Needs `npm install` + `npx playwright install chromium`
 // inside backend/webqa first — see backend/webqa/WEBQA-README.md.
@@ -200,7 +208,7 @@ const ownerUid = async (uid) => {
 };
 // Claude connector (MCP): read-only tools + "draft an e-mail" (a draft only; sending needs the owner's tap in the app). See mcp-server.js.
 try {
-  const mcp = require('./mcp-server').createMcp({ express, verifyAuth, getDb: () => db, gmailCore: gmailCoreRef, getTwin: () => app.locals.twin });
+  const mcp = require('./mcp-server').createMcp({ express, verifyAuth, getDb: () => db, gmailCore: gmailCoreRef, getTwin: () => app.locals.twin, phoneLoc: require('./phone-locator') });
   app.use('/api/mcp-token', mcp.tokenRouter);
   app.use('/mcp', mcp.mcpRouter);
 } catch (e) { console.error('[mcp] not started:', e && e.message); }

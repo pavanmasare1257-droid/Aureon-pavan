@@ -43,12 +43,19 @@
   <pre id="out">Results will appear here…</pre>
 
 <script>
+  function adminKey() {
+    let k = localStorage.getItem('cybercore_admin_key');
+    if (!k) { k = prompt('Admin key (set as ADMIN_KEY in Render > Environment):') || ''; if (k) localStorage.setItem('cybercore_admin_key', k); }
+    return k;
+  }
+
   async function call(path, body) {
     const res = await fetch('/api/cybercore/' + path, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-admin-key': adminKey() },
       body: JSON.stringify(body)
     });
+    if (res.status === 401) { localStorage.removeItem('cybercore_admin_key'); alert('Galat admin key — dobara try karo.'); }
     return res.json();
   }
 
@@ -94,7 +101,7 @@
     if (!body) return;
     document.getElementById('out').textContent = 'Saving…';
     await call('assessment/save', body);
-    const res = await fetch('/api/cybercore/history?limit=10');
+    const res = await fetch('/api/cybercore/history?limit=10', { headers: { 'x-admin-key': adminKey() } });
     const data = await res.json();
     document.getElementById('history').innerHTML = '<h3>Recent scans</h3><ul>' +
       data.scans.map(s => `<li>${s.target} — ${s.riskLevel || '?'} — ${s.generatedAt}</li>`).join('') +
@@ -106,7 +113,7 @@
     if (!body) return;
     const res = await fetch('/api/cybercore/assessment/report', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-admin-key': adminKey() },
       body: JSON.stringify(body)
     });
     if (!res.ok) { alert('Report generation failed.'); return; }

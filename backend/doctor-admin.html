@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aureon Doctor — Knowledge Admin</title>
+<style>
+  :root { --gold:#b8860b; --bg:#fffdf6; --ink:#1d1a12; --line:#e6dcc0; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, sans-serif; background:var(--bg); color:var(--ink); padding:16px; max-width:640px; margin:auto; }
+  h1 { font-size:20px; margin:0 0 4px; color:var(--gold); }
+  p.sub { margin:0 0 14px; font-size:13px; opacity:.75; }
+  label { display:block; font-size:12px; margin:10px 0 3px; opacity:.8; }
+  input, select, button { width:100%; padding:10px; font-size:15px; border:1px solid var(--line); border-radius:10px; background:#fff; color:var(--ink); }
+  button { background:var(--gold); color:#fff; border:0; font-weight:600; margin-top:14px; }
+  button.del { background:#a33; margin:0; padding:6px 10px; width:auto; font-size:12px; }
+  .row { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .card { border:1px solid var(--line); border-radius:12px; padding:10px; margin-top:10px; background:#fff; font-size:13px; }
+  .st-ready { color:#2a7a2a; } .st-error { color:#a33; } .st-processing, .st-queued { color:var(--gold); }
+  #msg { margin-top:10px; font-size:13px; min-height:18px; }
+  hr { border:0; border-top:1px solid var(--line); margin:22px 0 8px; }
+</style>
+</head>
+<body>
+<h1>🩺 Aureon Doctor — Knowledge Admin</h1>
+<p class="sub">Sirf official public guidelines upload karo (MoHFW STG, ICMR, WHO, NICE). Paid textbooks nahi.</p>
+
+<label>Admin key</label>
+<input id="key" type="password" placeholder="Render me set kiya ADMIN_KEY" autocomplete="off">
+
+<label>PDF / DOCX / TXT</label>
+<input id="file" type="file" accept=".pdf,.docx,.txt,.md">
+
+<label>Title *</label>
+<input id="title" placeholder="e.g. Standard Treatment Guidelines — Dengue">
+<div class="row">
+  <div><label>Issuer</label>
+    <select id="issuer"><option>MoHFW</option><option>ICMR</option><option>WHO</option><option>NICE</option><option>CDC</option><option>CDSCO</option><option>Other</option></select></div>
+  <div><label>Publication date</label><input id="pubDate" placeholder="2022-05 / 2019"></div>
+</div>
+<div class="row">
+  <div><label>Version</label><input id="version" placeholder="e.g. 2nd ed"></div>
+  <div><label>Country</label><input id="country" value="India"></div>
+</div>
+<div class="row">
+  <div><label>Specialty</label><input id="specialty" placeholder="cardiology, ID, OBGYN…"></div>
+  <div><label>Type</label>
+    <select id="kind"><option value="guideline">guideline</option><option value="lab">lab</option><option value="drug">drug</option><option value="iv_fluid">iv_fluid</option><option value="other">other</option></select></div>
+</div>
+<label>Source URL</label>
+<input id="url" placeholder="https://…">
+
+<button id="up">Upload &amp; index</button>
+<div id="msg"></div>
+
+<hr>
+<button id="refresh" style="margin-top:0;background:#fff;color:var(--gold);border:1px solid var(--gold)">Refresh list</button>
+<div id="list"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+$('key').value = sessionStorage.getItem('adm') || '';
+const say = (t) => { $('msg').textContent = t; };
+const hdr = () => { sessionStorage.setItem('adm', $('key').value); return { 'x-admin-key': $('key').value, 'Content-Type': 'application/json' }; };
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+async function list() {
+  try {
+    const r = await fetch('/api/doctor/admin/docs', { headers: hdr() });
+    const j = await r.json();
+    if (!r.ok) { $('list').innerHTML = ''; return say(j.error || 'Error'); }
+    $('list').innerHTML = j.docs.map((d) =>
+      '<div class="card"><b>' + esc(d.title) + '</b><br>' + esc(d.issuer) + ' · ' + esc(d.pubDate) + (d.version ? ' · v' + esc(d.version) : '') +
+      '<br><span class="st-' + esc(d.status) + '">' + esc(d.status) + '</span> ' +
+      (d.status === 'processing' ? d.done + '/' + d.total : d.chunks ? d.chunks + ' chunks' : '') +
+      (d.error ? '<br>' + esc(d.error) : '') +
+      '<br><button class="del" data-id="' + esc(d.id) + '">Delete</button></div>').join('') || '<p class="sub">Abhi koi document nahi.</p>';
+    document.querySelectorAll('.del').forEach((b) => b.onclick = async () => {
+      if (!confirm('Delete karna hai?')) return;
+      await fetch('/api/doctor/admin/docs/' + b.dataset.id, { method: 'DELETE', headers: hdr() });
+      list();
+    });
+    if (j.docs.some((d) => d.status === 'processing' || d.status === 'queued')) setTimeout(list, 5000);
+  } catch (e) { say('Network error'); }
+}
+
+$('refresh').onclick = list;
+$('up').onclick = async () => {
+  const f = $('file').files[0];
+  if (!f) return say('Pehle file chuno.');
+  if (!$('title').value.trim()) return say('Title zaroori hai.');
+  say('File padh raha hoon…');
+  const b64 = await new Promise((res, rej) => {
+    const fr = new FileReader();
+    fr.onload = () => res(String(fr.result).split(',')[1]);
+    fr.onerror = () => rej(new Error('read'));
+    fr.readAsDataURL(f);
+  });
+  say('Upload ho raha hai…');
+  try {
+    const r = await fetch('/api/doctor/admin/docs', {
+      method: 'POST', headers: hdr(),
+      body: JSON.stringify({
+        filename: f.name, base64: b64, title: $('title').value, issuer: $('issuer').value, pubDate: $('pubDate').value,
+        version: $('version').value, country: $('country').value, specialty: $('specialty').value, kind: $('kind').value, url: $('url').value
+      })
+    });
+    const j = await r.json();
+    if (!r.ok) return say(j.error || 'Upload fail');
+    say('Upload ho gaya — indexing background me chal rahi hai (badi PDF me kuch minute).');
+    list();
+  } catch (e) { say('Network error'); }
+};
+if ($('key').value) list();
+</script>
+</body>
+</html>

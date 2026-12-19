@@ -482,6 +482,7 @@
               ? (E('Location: ', 'Location: ') + d.last.lat.toFixed(5) + ', ' + d.last.lng.toFixed(5) + '  (' + fmtAge8(d.ageSec) + ')')
               : E('No location reported yet.', 'Abhi tak location nahi mili.');
             var line2 = el('div', 'font-size:12px;opacity:.8;margin:2px 0', locText);
+            var line2b = (d.last && d.last.ip) ? el('div', 'font-size:11px;opacity:.6;margin:1px 0', E('IP: ', 'IP: ') + d.last.ip) : null;
             var mapLink = null;
             if (d.last) { mapLink = document.createElement('a'); mapLink.href = 'https://maps.google.com/?q=' + d.last.lat + ',' + d.last.lng; mapLink.target = '_blank'; mapLink.rel = 'noopener'; mapLink.textContent = E('Open in Maps', 'Maps me kholo'); mapLink.style.cssText = 'color:#6fb3ff;font-size:12px'; }
             var btns = el('div', 'display:flex;gap:6px;flex-wrap:wrap;margin-top:6px');
@@ -513,7 +514,7 @@
               } catch (e) { alert(String((e && e.message) || e)); }
               paint8();
             }));
-            row.appendChild(line1); row.appendChild(line2); if (mapLink) row.appendChild(mapLink); row.appendChild(btns);
+            row.appendChild(line1); row.appendChild(line2); if (line2b) row.appendChild(line2b); if (mapLink) row.appendChild(mapLink); row.appendChild(btns);
             list8.appendChild(row);
           });
         } catch (e) { list8.textContent = E('Error: ', 'Error: ') + String((e && e.message) || e); }

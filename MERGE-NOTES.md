@@ -216,6 +216,98 @@ functionally tested with fake data. The actual Playwright browser calls (`crawlS
 `testForm`, `measurePage`) can't be executed in this sandbox (no network to install Playwright's
 browser binary) — they'll run for real once you do the install step above in your Codespace.
 
+## Update 8 — Aureon Doctor Mode (replaces the simpler medical module) + IP in Sentinel
+
+You uploaded `aureon-doctor-mode-patch.zip` — reviewed it thoroughly before merging. It's a
+genuinely well-engineered, safety-first RAG medical assistant:
+- `backend/redflags.js` — 14 bilingual emergency categories (more thorough than my earlier
+  `backend/medical/redFlags.js`), includes the real India mental-health line (Tele-MANAS 14416).
+- `backend/doctor.js` — real RAG: Gemini embeddings, chunking, cosine-similarity retrieval,
+  citations numbered [n] only from verified uploaded guideline documents (never invents a
+  citation). Defense in depth: **client-side instant red-flag check** (no network wait in an
+  emergency) + **server-side red-flag re-check** + a **DOSE_RE regex safety net** that appends
+  a warning if any dose/IV-rate-like pattern slips into a reply. Admin routes (knowledge
+  upload) gated by `ADMIN_KEY` with constant-time comparison (`crypto.timingSafeEqual`).
+  Audit log never stores message text.
+- `www/doctor.js` — its own floating 🩺 FAB + full-screen panel (optional session-only intake:
+  age/sex/pregnancy/allergies/medicines, never saved), a "summary for clinician" hand-off note
+  generator with copy button, citations shown under each answer.
+- `backend/doctor-admin.html` — knowledge-upload page (`/api/doctor/admin`), where you paste
+  in official MoHFW/ICMR PDFs with title/issuer/date/version, per the original blueprint's
+  trusted-source list.
+
+Mounted per its own `INSTALL.txt` (right after `cors()`, before the security/json middleware).
+Picking "Medical" in the model picker now opens this panel (`AureonDoctor.open()`) instead of
+routing through the simpler `/api/medical` flow from Update 4 — that module is still present
+and mounted (no harm in both existing), but this is now the real, primary medical feature.
+
+**On `ai-doctor-pro_1_.html`, the second uploaded file — not merged.** It's a fully offline,
+hardcoded symptom-checker with a "DIAGNOSE KARO" button and percentage-match scoring against
+~15 hardcoded conditions, plus a keyword-matching "chatbot" that isn't actually calling an AI
+at all. Merging it would have been a safety regression next to the doctor-patch above — unsourced
+content, a button literally labelled "diagnose", confidence percentages with no real backing.
+Its genuinely harmless pieces (medicine reminders, water tips, vitals charts, diet tips — all
+local-storage based personal tracking, no AI/diagnosis involved) are still available if wanted
+as a separate utility feature later; just say so.
+
+**Needs manually setting `ADMIN_KEY`** in Render's environment (any long random string) before
+`/api/doctor/admin` works — `GEMINI_API_KEY` is reused from what's already there.
+
+### IP address in Sentinel's phone locator
+`backend/phone-locator.js`'s `/report` endpoint now also records the reporting phone's IP
+address (`applyReport` takes a 4th `ip` argument now) alongside its GPS fix, and the "My
+registered phones" list in `www/away-hub.js` (Update 6) shows it under each phone's location.
+This is just the IP address the server saw the request come from — informational (can hint at
+network/ISP), not a second independent location source; GPS stays the actual location signal.
+
+## Update 10 — MCP server: new `phone_locations` tool (+ what's NOT buildable the same way)
+
+Added a 6th MCP tool, `phone_locations`: Claude (or any MCP client connected to your Aureon
+connector) can now list your own registered Sentinel phones — last GPS location, battery %,
+how long ago each checked in. **Zero new Android work needed** — `AureonLocationService.java`
+was already sending battery level in its `/api/phoneloc/report` calls (Update 6/8's phone
+locator), this tool just reads that existing data. Read-only, same as every other tool here.
+
+**On the other three you asked for — checked, and they need real new infrastructure, not
+just a tool added to this file:**
+- **Calendar**: there's no Google Calendar integration in this repo at all yet. `gmail-hub.js`'s
+  OAuth only requests Gmail scope. Adding Calendar needs its own OAuth consent flow + a new
+  `calendar-hub.js` module — same size of build as Gmail's integration was. Buildable as a
+  separate task if wanted.
+- **WhatsApp**: there is no server-side API for a personal WhatsApp account at all — reading
+  WhatsApp only works the way Aureon already does it (the Android accessibility service, with
+  the screen open, when you ask in chat/voice). For an MCP tool to read WhatsApp from the cloud
+  with no live phone connection, the phone would need to run a background
+  `NotificationListenerService` capturing message previews and sync them to Firestore
+  continuously — meaningfully more invasive (constant background message capture) and, if this
+  app is ever distributed via Play Store rather than sideloaded, that permission category is
+  heavily restricted and risks the listing. Flagging before building, not building blind.
+- **SMS**: similar gap — Android already has on-device "read recent SMS" (used live in chat/
+  voice), but nothing syncs it to the backend for an MCP tool to read later. Buildable with a
+  new periodic sync (phone → Firestore, same pattern as the phone locator), summarized like
+  `gmail_important` does (sender + one-line reason, not raw message dumps) rather than a raw
+  message feed — smaller and less invasive than the WhatsApp case, happy to build this one next
+  if wanted.
+
+## Update 11 — CyberCore: real auth bug fixed (dashboard would have always 401'd)
+
+Found while answering "CyberCore kaha dekhu": `backend/cybercore` was mounted behind
+`verifyAuth` (Firebase ID token), but `dashboard.html`'s own `fetch()` calls never sent one —
+it was built as a standalone page, not part of the logged-in Capacitor app. So even once the
+`/dashboard` route existed, every scan button on it would have 401'd. Fixed properly:
+- Removed `verifyAuth` from the `/api/cybercore` mount.
+- Added a `requireAdminKey` middleware inside `cybercore/routes.js` — same `ADMIN_KEY` env var
+  + `crypto.timingSafeEqual` pattern as `doctor.js`'s admin routes (you already have this env
+  var set from Update 8). `/dashboard` and `/health` stay open (just the page shell + a status
+  ping); every actual scan/report/history endpoint requires the key.
+- `dashboard.html` now prompts for the key once (`prompt()`), caches it in `localStorage`, and
+  sends it as `x-admin-key` on all three of its fetch calls. A 401 clears the cached key so a
+  typo doesn't get stuck.
+- Also added the missing `GET /api/cybercore/dashboard` route itself (it was a loose file with
+  no route serving it at all before this — the earlier "run a second python http.server on
+  port 8081" workaround isn't needed anymore). Once deployed: open
+  `https://<your-render-url>/api/cybercore/dashboard` directly.
+
 ## Next step
 Unzip this over your working copy (or push as a new commit), then in `backend/`:
 ```bash

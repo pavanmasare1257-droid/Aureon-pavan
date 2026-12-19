@@ -1,6 +1,9 @@
 "use strict";
 
 const express = require("express");
+const path = require("path");
+const fs = require("fs");
+const crypto = require("crypto");
 const {
   inspectHeaders, inspectTls, inspectDns, inspectCookies,
   inspectCors, inspectHttpMethods, runNmap, runAssessment
@@ -34,6 +37,21 @@ function requireAuthorizationAck(req, res, next) {
   }
   next();
 }
+
+// Same ADMIN_KEY env var + constant-time comparison pattern as backend/doctor.js's admin
+// routes — this is a standalone dashboard page, not part of the logged-in Aureon chat app,
+// so it uses its own key instead of a Firebase ID token.
+function requireAdminKey(req, res, next) {
+  const key = process.env.ADMIN_KEY;
+  if (!key) return res.status(503).json({ error: "Server pe ADMIN_KEY set nahi hai (Render > Environment)." });
+  const got = String(req.headers["x-admin-key"] || "");
+  const a = Buffer.from(got), b = Buffer.from(key);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return res.status(401).json({ error: "Galat admin key." });
+  }
+  next();
+}
+router.use((req, res, next) => (req.path === "/dashboard" || req.path === "/health" ? next() : requireAdminKey(req, res, next)));
 
 function handle(fn) {
   return async (req, res) => {
@@ -105,6 +123,13 @@ router.get("/history/diff", (req, res) => {
   if (!req.query.target) return res.status(400).json({ ok: false, error: "target query param required." });
   const diff = history.diffLatestTwo(req.query.target);
   res.json({ ok: true, diff });
+});
+
+// Serve the dashboard directly from the backend — no separate port/server needed.
+router.get("/dashboard", (_req, res) => {
+  const f = path.join(__dirname, "dashboard.html");
+  if (!fs.existsSync(f)) return res.status(404).send("dashboard.html missing");
+  res.set("Content-Type", "text/html; charset=utf-8").send(fs.readFileSync(f, "utf8"));
 });
 
 router.get("/health", (_req, res) => {
