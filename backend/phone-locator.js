@@ -82,7 +82,9 @@ function applyReport(d, b, now, ip) {
   if (Number.isFinite(fixAt) && fixAt <= now + 60000 && fixAt >= now - 24 * 3600 * 1000) at = fixAt;   // the time the phone got the fix (device clock, sanity-checked)
   d.last = { lat: Math.round(lat * 1e6) / 1e6, lng: Math.round(lng * 1e6) / 1e6, acc, src: SRC[String(b.src)] || 'unknown', bat, at, receivedAt: now, ip: ip || null };
   const tl = d.trail || (d.trail = []), p = tl[tl.length - 1];
-  if (!p || metersBetween(p, d.last) > 20 || now - p.at > 5 * 60000) { tl.push({ lat: d.last.lat, lng: d.last.lng, at }); if (tl.length > TRAIL_MAX) tl.shift(); }
+  // use the server's own clock (`now`) for the staleness gap, not `at`/`p.at` (the phone's
+  // device clock, which can drift) — keeps trail spacing correct even if a phone's clock is off
+  if (!p || metersBetween(p, d.last) > 20 || now - (p.receivedAt || p.at) > 5 * 60000) { tl.push({ lat: d.last.lat, lng: d.last.lng, at, receivedAt: now }); if (tl.length > TRAIL_MAX) tl.shift(); }
   return '';
 }
 

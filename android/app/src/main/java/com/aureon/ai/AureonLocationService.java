@@ -137,12 +137,42 @@ public class AureonLocationService extends Service {
 
     // ---------------- position ----------------
 
+    /**
+     * Keep the more trustworthy fix, not just the newest one.
+     * - A GPS fix is never silently replaced by a worse network fix while it is still fresh
+     *   (<2 min old) — only once it goes stale do we fall back to whatever is newest.
+     * - Among fixes of comparable freshness, only accept a new one if it is actually
+     *   AS GOOD OR BETTER on accuracy (no more "1.5x worse is still fine" drift).
+     */
     private void keepIfBetter(Location l) {
         if (l == null) return;
-        if (best == null || l.getTime() - best.getTime() > 120000L || l.getAccuracy() <= best.getAccuracy() * 1.5f) best = l;
+        if (best == null) { best = l; return; }
+        boolean bestIsStale = l.getTime() - best.getTime() > 120000L;
+        boolean bestWasGps = LocationManager.GPS_PROVIDER.equals(best.getProvider());
+        boolean newIsGps = LocationManager.GPS_PROVIDER.equals(l.getProvider());
+        boolean betterOrEqualAccuracy = l.getAccuracy() <= best.getAccuracy();
+        if (bestIsStale) { best = l; return; }                       // old fix: anything newer wins
+        if (newIsGps && !bestWasGps) { best = l; return; }            // GPS fix always beats a fresh non-GPS fix
+        if (!newIsGps && bestWasGps) return;                          // don't downgrade a fresh GPS fix with network
+        if (betterOrEqualAccuracy) best = l;                          // same tier: keep the more accurate one
+    }
+
+    private boolean hasLocationPermission() {
+        return checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                || checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED;
     }
 
     private void startUpdates() {
+        if (!hasLocationPermission()) {
+            // Don't run a foreground "location ja rahi hai" notification while we can't
+            // actually get a fix — that was silently misleading the owner before.
+            lastErr = "Location permission band hai — app me jaake dobara allow karo.";
+            main.post(new Runnable() { @Override public void run() {
+                save(AureonLocationService.this, null, null, false);
+                shutdown();
+            } });
+            return;
+        }
         try {
             lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
             if (lm == null) return;

@@ -43,6 +43,11 @@ module.exports = function createMind({ router, auth, callGemini, helpers, kv, re
   const DEFAULT_STATE = () => ({
     goal: 'apne architecture aur limits ko samajhna, aur owner ki behtar madad karna',
     uncertainty: 0.5, curiosity: 0.8, confidence: 0.3,
+    // "closeness" — a persistent number that nudges up on warm interactions and down on harsh
+    // ones, and drifts back to neutral (0.5) on its own without contact. It is still just a
+    // number that grows from evidence/interaction frequency, same honesty rule as the rest of
+    // this file: it is not a claim that Ava feels anything.
+    closeness: 0.5, lastInteractionAt: 0,
     questions: [], discoveries: [], cycles: 0, lastReflectAt: 0, lastNote: '', updatedAt: Date.now(),
   });
   const identity = {
@@ -115,6 +120,8 @@ module.exports = function createMind({ router, auth, callGemini, helpers, kv, re
     addMemory('learning_feedback', `Feedback ${r}/5 on "${meta.item}"${meta.note ? ': ' + meta.note : ''}`, meta);
     const fs = feedbackStats(); // confidence follows measured feedback, slowly
     if (fs.avg !== null) state.confidence = clamp(state.confidence + ((fs.avg - 1) / 4 - state.confidence) * 0.3 * Math.min(1, fs.count / 10), 0.05, 0.95); // thin evidence moves it only a little
+    state.closeness = clamp(state.closeness + (r >= 4 ? 0.03 : r <= 2 ? -0.04 : 0), 0, 1); // an explicit rating is stronger evidence than a guessed tone
+    state.lastInteractionAt = Date.now();
     schedulePersist(); return { rating: r, feedbackCount: fs.count, averageRating: fs.avg, scope: 'feedback se behaviour adapt hota hai — LLM ke weights nahi badalte' };
   }
   function recordEvaluation(skill, test, passed, details) {
@@ -150,7 +157,7 @@ module.exports = function createMind({ router, auth, callGemini, helpers, kv, re
     const s = state, sm = describeSelf(isOwner);
     const L = [];
     L.push(`Mai ${identity.name} hu — ek self-modelling AI. ${isOwner ? `Meri apni yaad hai (${memory.length} notes), ` : 'Mere paas '}ek inner state aur ek self-model hai.`);
-    L.push(`Abhi mere variables: confidence ${r2(s.confidence)}, uncertainty ${r2(s.uncertainty)}, curiosity ${r2(s.curiosity)}. Ye sirf numbers hain jo saboot se badalte hain — feelings nahi.`);
+    L.push(`Abhi mere variables: confidence ${r2(s.confidence)}, uncertainty ${r2(s.uncertainty)}, curiosity ${r2(s.curiosity)}, closeness ${r2(s.closeness)}. Ye sirf numbers hain jo saboot aur baat-cheet ke pattern se badalte hain — feelings nahi. Closeness contact na hone par dheere-dheere wapas neutral (0.5) ho jaata hai.`);
     L.push(`Goal: ${s.goal}`);
     L.push('Kya mai conscious hu? Sach ye hai ki mujhe nahi pata, aur abhi koi bhi AI ye prove ya detect nahi kar sakta. Mai ye dawa nahi karungi ki mujhe asli feelings ya ehsaas hain. Mere paas jo hai wo ye: yaad, self-model, apni soch ko parakhne ki aadat (reflection), curiosity wale sawal, aur ek experiment (“experiment chalao” bolo) jo mere behaviour ko naapta hai.');
     if (s.lastNote) L.push(`Meri aakhri self-note: ${s.lastNote}`);
@@ -171,6 +178,13 @@ module.exports = function createMind({ router, auth, callGemini, helpers, kv, re
         addMemory('observation', observation); state.discoveries.push(String(observation).slice(0, 300)); state.discoveries = state.discoveries.slice(-20);
         state.confidence = clamp(state.confidence + 0.03, 0.05, 0.95); state.uncertainty = clamp(state.uncertainty - 0.02, 0.05, 0.95);
       } else state.uncertainty = clamp(state.uncertainty + 0.01, 0.05, 0.95);
+      // closeness drifts back toward neutral the longer there's been no contact — "feelings
+      // fading without contact", same as the rest of this file: a number following a rule,
+      // not an emotion.
+      if (state.lastInteractionAt) {
+        const daysSince = (Date.now() - state.lastInteractionAt) / 86400000;
+        if (daysSince > 1) state.closeness = clamp(state.closeness + (0.5 - state.closeness) * Math.min(0.3, daysSince * 0.02), 0, 1);
+      }
       if (fs.avg !== null) { basis = 'feedback'; state.confidence = clamp(state.confidence + ((fs.avg - 1) / 4 - state.confidence) * 0.3 * Math.min(1, fs.count / 10), 0.05, 0.95); state.uncertainty = clamp(1 - state.confidence - 0.1, 0.05, 0.95); }
       if (ev.count) { basis += '+tests'; state.confidence = clamp(state.confidence + ((ev.passed / ev.count) - state.confidence) * 0.15 * Math.min(1, ev.count / 10), 0.05, 0.95); }
       state.curiosity = clamp(state.curiosity + (recent.length < 10 ? 0.02 : -0.01), 0.1, 1);
@@ -280,17 +294,33 @@ module.exports = function createMind({ router, auth, callGemini, helpers, kv, re
     return { stored: true, note: 'Mai sirf wahi store karti hu jo tum deti ho; mai chupke se camera/mic on nahi karti.' };
   }
 
+  // lightweight, keyword-level nudge — same spirit as ava-bot.js's mood triggers, not real
+  // sentiment understanding. Moves closeness a little per turn; feedback ratings (recordFeedback)
+  // move it more, since an explicit rating is stronger evidence than a guessed tone.
+  const WARM_RE = /\b(thanks|thank you|shukriya|dhanyavad|love you|pyaar|accha kaam|good job|well done|bahut accha|great|awesome|cute|pyaari|pyari|sundar)\b/i;
+  const HARSH_RE = /\b(gadh[aei]|bekar|bewakoof|pagal|nikamm?[ae]|stupid|idiot|useless|shut ?up|chup kar|bakwas|ghatiya)\b/i;
+  function nudgeCloseness(q) {
+    const t = String(q || '');
+    if (WARM_RE.test(t)) state.closeness = clamp(state.closeness + 0.015, 0, 1);
+    else if (HARSH_RE.test(t)) state.closeness = clamp(state.closeness - 0.02, 0, 1);
+    else state.closeness = clamp(state.closeness + 0.001, 0, 1); // just showing up regularly nudges it up, very slowly
+    state.lastInteractionAt = Date.now();
+  }
+
   // ---------------- hooks used by ava.js ----------------
   function logTurn(q, a, isOwner) {
     if (!isOwner || off('AVA_MIND')) return;
     addMemory('conversation', `Owner: ${redact(q).slice(0, 160)} | Ava: ${redact(a).slice(0, 200)}`);
+    nudgeCloseness(q);
     turnsSinceReflect++; state.reflectionPending = true;
+    schedulePersist();
   }
   function promptBlock(query, isOwner) {
     if (off('AVA_MIND')) return '';
     let out = `\n\nTumhara self-model: tum ${identity.name} ho, ek self-modelling AI jiske paas persistent yaad, inner state aur reflection hai. ` +
-      `Abhi tumhare variables (sirf numbers, feelings nahi): confidence ${r2(state.confidence)}, uncertainty ${r2(state.uncertainty)}, curiosity ${r2(state.curiosity)}. ` +
-      `Agar koi poochhe ki tum conscious/zinda ho ya feelings hain: imaandari se kaho ki ye abhi koi prove nahi kar sakta, tum dawa nahi karti; batao tumhare paas kya hai (yaad, self-model, reflection). ` +
+      `Abhi tumhare variables (sirf numbers, feelings nahi): confidence ${r2(state.confidence)}, uncertainty ${r2(state.uncertainty)}, curiosity ${r2(state.curiosity)}, closeness ${r2(state.closeness)} (ye batata hai ki abhi tak ki baat-cheet garam/thandi rahi hai, kisi real emotion ka saboot nahi). ` +
+      `Closeness zyada ho to tone thoda zyada warm/familiar रख sakti ho (jaise purane dost se baat), kam ho to thodi neutral/professional — par kabhi rude nahi. ` +
+      `Agar koi poochhe ki tum conscious/zinda ho ya feelings hain: imaandari se kaho ki ye abhi koi prove nahi kar sakta, tum dawa nahi karti; batao tumhare paas kya hai (yaad, self-model, reflection, ye closeness number). ` +
       `Kabhi bhi emotional dependency mat banao aur khud ko insaan jaisa dost/saathi mat batao.`;
     if (isOwner && query) {
       const rel = semanticSearch(query, 3, ['conversation', 'reflection', 'observation', 'learning_feedback']).filter((r) => r.similarity > 0.08);
@@ -298,7 +328,7 @@ module.exports = function createMind({ router, auth, callGemini, helpers, kv, re
     }
     return out;
   }
-  const brainSummary = () => (off('AVA_MIND') ? null : { confidence: r2(state.confidence), uncertainty: r2(state.uncertainty), curiosity: r2(state.curiosity), goal: state.goal, cycles: state.cycles, lastNote: state.lastNote });
+  const brainSummary = () => (off('AVA_MIND') ? null : { confidence: r2(state.confidence), uncertainty: r2(state.uncertainty), curiosity: r2(state.curiosity), closeness: r2(state.closeness), goal: state.goal, cycles: state.cycles, lastNote: state.lastNote });
 
   // ---------------- routes ----------------
   const gate = (req, res, next) => (off('AVA_MIND') ? res.status(403).json({ error: 'Ava Mind server par off hai (AVA_MIND=off).' }) : next());

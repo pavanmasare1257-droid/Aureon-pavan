@@ -705,8 +705,10 @@ async function pingOnce(url, timeoutMs) {
 // ---------------- v28: link se add (website / GitHub repo) + GitHub-only health (CI) ----------------
 function isPrivateHost(h) {
   h = String(h || '').toLowerCase();
+  const bare = h.replace(/^\[/, '').replace(/\]$/, ''); // strip [ ] around a literal IPv6 address
   return h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal') || h.startsWith('[') ||
-    /^(127\.|10\.|0\.|169\.254\.|192\.168\.)/.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h) || /^(fc|fd|fe80)/i.test(h);
+    bare === '::1' || bare === '::' || /^(127\.|10\.|0\.|169\.254\.|192\.168\.)/.test(h) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(h) || /^(fc|fd|fe80)/i.test(h) || /^(fc|fd|fe80)/i.test(bare);
 }
 // Repo-only server (no hosted URL needed): checks via GitHub API that the repo exists + latest GitHub Actions run. Read-only, changes nothing.
 async function checkGithubOnly(server) {
@@ -851,7 +853,8 @@ setTimeout(() => { runMonitorCycle().catch((e) => console.error('[sentinel] firs
 // (as the x-owner-code header, which the dashboard page's own JS sends
 // automatically once you've unlocked it).
 router.use((req, res, next) => {
-  if (req.path === '/dashboard' || req.path === '/ava-lab' || req.path === '/ava-desk') return next(); // the pages themselves run the login flow (auth.dashboard)
+  if (req.path === '/dashboard' || req.path === '/ava-lab' || req.path === '/ava-desk' || req.path === '/trade-lab') return next(); // the pages themselves run the login flow (auth.dashboard)
+  if (req.path.startsWith('/trade-lab-api/webhook/') || req.path.startsWith('/trade-lab-api/mt5-feed/')) return next(); // TradingView / the MT5 EA authenticate with their own secret, not the owner code
   return auth.apiGate(req, res, (err) => {
     if (err) return next(err);
     // v9 operators: viewer/analyst may only read here; anything that changes state (Sentinel, Ava, Studio, Boss, desk chat) needs admin
@@ -866,6 +869,13 @@ try {
   router.use('/ava', avaSelf.router);
   router.get('/ava-lab', (req, res) => auth.dashboard(req, res, () => res.redirect(302, '/api/sentinel/ava-desk'))); // Ava Lab now lives inside Ava Desktop
 } catch (e) { console.error('[sentinel] Ava Lab disabled:', e.message); }
+
+// ---------------- Trading Lab: paper-trading only, TradingView webhook -> Ava risk-manages + learns (backend/trade-lab.js) ----------------
+try {
+  const tradeLab = require('./trade-lab')({ auth, DATA_DIR, store, logEvent, callLLM });
+  router.use('/trade-lab-api', tradeLab.router);
+  router.get('/trade-lab', (req, res) => auth.dashboard(req, res, () => res.send(tradeLab.page)));
+} catch (e) { console.error('[sentinel] Trading Lab disabled:', e.message); }
 
 // ---------------- Ava Studio: multi-pass professional projects + "best UI" tournament (backend/ava-studio.js) ----------------
 try {
@@ -1247,6 +1257,7 @@ ${THEME_TAGS}
     <div class="sub">Every fix is diagnosed and proposed — never applied — until you click Approve.</div>
     <a id="sec-link" class="sec-link" href="#">🔐 Security Dashboard →</a>
     <a class="sec-link" href="/api/sentinel/ava-desk" style="margin-left:12px">🖥 Ava Desktop →</a>
+    <a class="sec-link" href="/api/sentinel/trade-lab" style="margin-left:12px">📈 Trading Lab →</a>
     <a class="sec-link" href="/api/cybercore/dashboard" style="margin-left:12px">🛡️ CyberCore →</a>
     <div id="unprotected-banner" style="display:none;background:rgba(255,107,107,.1);border:1px solid rgba(255,107,107,.3);color:#ff6b6b;font-size:12px;padding:10px 14px;border-radius:8px;margin-bottom:14px;">
       ⚠️ SENTINEL_OWNER_CODE set nahi hai Render pe — ye page abhi kisi ke liye bhi locked nahi hai. Render → Environment me add karo.
@@ -1343,18 +1354,24 @@ async function authFetch(url, opts) {
 }
 
 async function load() {
-  const [servers, proposals, changes, summary, events] = await Promise.all([
-    authFetch(API + '/servers').then(r => r.json()),
-    authFetch(API + '/proposals').then(r => r.json()),
-    authFetch(API + '/changes').then(r => r.json()),
-    authFetch(API + '/summary').then(r => r.json()).catch(() => null),
-    authFetch(API + '/events').then(r => r.json()).catch(() => []),
-  ]);
-  renderSummary(servers, proposals, summary);
-  renderServers(servers);
-  renderProposals(proposals);
-  renderChanges(changes);
-  renderEvents(events);
+  try {
+    const [servers, proposals, changes, summary, events] = await Promise.all([
+      authFetch(API + '/servers').then(r => r.json()).catch(() => []),
+      authFetch(API + '/proposals').then(r => r.json()).catch(() => []),
+      authFetch(API + '/changes').then(r => r.json()).catch(() => []),
+      authFetch(API + '/summary').then(r => r.json()).catch(() => null),
+      authFetch(API + '/events').then(r => r.json()).catch(() => []),
+    ]);
+    renderSummary(servers, proposals, summary);
+    renderServers(servers);
+    renderProposals(proposals);
+    renderChanges(changes);
+    renderEvents(events);
+  } catch (e) {
+    // session expired (authFetch already redirected the page) or a transient
+    // network error — don't let one failed refresh kill the 10s auto-reload loop
+    console.error('[sentinel] dashboard refresh failed:', e && e.message);
+  }
 }
 
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
