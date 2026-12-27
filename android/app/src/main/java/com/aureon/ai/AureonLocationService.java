@@ -166,11 +166,13 @@ public class AureonLocationService extends Service {
         if (!hasLocationPermission()) {
             // Don't run a foreground "location ja rahi hai" notification while we can't
             // actually get a fix — that was silently misleading the owner before.
+            // IMPORTANT: this does NOT turn "enabled" off — a one-off/transient permission
+            // check miss (e.g. right after a cold start) must never permanently disable
+            // sharing behind the owner's back. Next start (reopen app / reboot) tries again
+            // on its own; if the owner genuinely revoked permission, this keeps stopping
+            // cleanly every time until they re-grant it, no extra toggle needed from them.
             lastErr = "Location permission band hai — app me jaake dobara allow karo.";
-            main.post(new Runnable() { @Override public void run() {
-                save(AureonLocationService.this, null, null, false);
-                shutdown();
-            } });
+            main.post(new Runnable() { @Override public void run() { shutdown(); } });
             return;
         }
         try {

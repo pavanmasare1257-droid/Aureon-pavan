@@ -34,6 +34,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(AureonActionsPlugin.class);
         registerPlugin(AureonDeviceGuardPlugin.class);
         registerPlugin(AureonStoragePlugin.class);
+        registerPlugin(AureonVisionPlugin.class);
 
         super.onCreate(savedInstanceState);
         aureonFullscreen(); // v9: hide status + navigation bars (immersive)

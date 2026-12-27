@@ -370,6 +370,37 @@ function sourcesBlock(chunks) {
 
 const DOSE_RE = /\b\d+(?:\.\d+)?\s*(?:mg|mcg|µg|ml|iu|units?)\b[^.\n]{0,40}\b(?:once|twice|daily|every|per\s*day|bd|tds|qid|od|hourly|hr|hour|times)\b|\bml\s*\/\s*(?:hr|h|hour|kg)\b|\bdrops?\s*\/\s*min\b/i;
 
+const SPECIALISTS = {
+  cardiologist: 'cardiology (heart/blood pressure/chest symptoms)',
+  neurologist: 'neurology (brain/nerve/headache/seizure/numbness symptoms)',
+  dermatologist: 'dermatology (skin/hair/nail symptoms)',
+  ophthalmologist: 'ophthalmology (eye/vision symptoms)',
+  general: 'general medicine',
+};
+function specialistBlock(key) {
+  const label = SPECIALISTS[key];
+  if (!label || key === 'general') return '';
+  return `\n\nLENS: Explain through a ${label} lens — what that kind of specialist would check first, ask first, and consider first. This changes emphasis only; every hard rule above still applies unchanged, including "never state a confirmed diagnosis" and the no-dose rule.`;
+}
+
+// Image/PDF attachment is handled the same cautious way as a text symptom description:
+// general, educational observations only — never a radiology/pathology-grade read, never a
+// diagnosis, never a dose. The model is told explicitly not to overstate what it can see.
+const ATTACHMENT_GUIDANCE = `\n\nATTACHMENT RULES: The user has attached an image or document (a scan/X-ray/skin photo, or a lab report). You are not a radiologist or pathologist and this is not a diagnostic read.
+- For a scan/X-ray/skin photo: describe only what is visibly notable in neutral, descriptive language (e.g. "is area me X jaisa pattern dikh raha hai"), note what a specialist would look at next, and say plainly that only a radiologist/treating doctor's formal read counts — never conclude a diagnosis or severity from the image yourself.
+- For a lab report (image or PDF): read the printed values and read the reference range PRINTED ON THAT REPORT ITSELF (never substitute your own remembered range — labs differ by method/age/sex/pregnancy). Explain each value in plain language as within/above/below that report's own printed range. Flag clearly abnormal values for follow-up, but do not conclude a diagnosis from them, and never give a dose/treatment based on them.
+- If the image is blurry, cropped, or a value/range is not legible, say so plainly and ask for a clearer one rather than guessing.`;
+
+function buildContentsWithAttachment(contents, attachment) {
+  if (!attachment || !attachment.dataBase64 || !attachment.mimeType) return contents;
+  const okMime = /^image\/(png|jpe?g|webp)$|^application\/pdf$/i.test(attachment.mimeType);
+  if (!okMime) return contents;
+  const last = contents[contents.length - 1];
+  if (!last || last.role !== 'user') return contents;
+  last.parts.push({ inlineData: { mimeType: attachment.mimeType, data: attachment.dataBase64 } });
+  return contents;
+}
+
 async function audit(entry) {
   try {
     const db = getDb();
@@ -385,7 +416,8 @@ async function handleChat(req, res) {
   const mode = b.mode === 'summary' ? 'summary' : 'chat';
   const message = clip(b.message, 2000).trim();
   const history = sanitizeHistory(b.history);
-  if (mode === 'chat' && !message) return res.status(400).json({ error: 'Message khali hai.' });
+  const hasAttachmentEarly = !!(b.attachment && b.attachment.dataBase64 && b.attachment.mimeType);
+  if (mode === 'chat' && !message && !hasAttachmentEarly) return res.status(400).json({ error: 'Message khali hai.' });
 
   const flag = mode === 'chat' ? RED.detect(message) : null;
   if (flag && !(flag.bypass && b.educational === true)) {
@@ -398,10 +430,12 @@ async function handleChat(req, res) {
 
   const userTexts = history.filter((m) => m.role === 'user').map((m) => m.text);
   if (message) userTexts.push(message);
-  const retrievalQuery = userTexts.slice(-3).join(' \n ');
-  const chunks = await retrieve(retrievalQuery);
+  const retrievalQuery = userTexts.slice(-3).join(' \n ') || (hasAttachmentEarly ? 'lab report scan image interpretation' : '');
+  const chunks = retrievalQuery ? await retrieve(retrievalQuery) : [];
 
-  let system = DOCTOR_SYSTEM + intakeBlock(b.intake) + sourcesBlock(chunks);
+  const specialist = Object.prototype.hasOwnProperty.call(SPECIALISTS, b.specialist) ? b.specialist : 'general';
+  const hasAttachment = !!(b.attachment && b.attachment.dataBase64 && b.attachment.mimeType);
+  let system = DOCTOR_SYSTEM + intakeBlock(b.intake) + sourcesBlock(chunks) + specialistBlock(specialist) + (hasAttachment ? ATTACHMENT_GUIDANCE : '');
   if (mode === 'summary') system += SUMMARY_ADDON;
   if (flag && b.educational === true) {
     system += '\n\nNOTE: The message contains emergency-related words but the user says they only want general information. Give the information, and briefly state the warning signs that need emergency care.';
@@ -410,8 +444,9 @@ async function handleChat(req, res) {
   const contents = history.map((m) => ({ role: m.role, parts: [{ text: m.text }] }));
   contents.push({
     role: 'user',
-    parts: [{ text: mode === 'summary' ? 'Please draft the clinician hand-off note from our conversation.' : message }]
+    parts: [{ text: mode === 'summary' ? 'Please draft the clinician hand-off note from our conversation.' : (message || 'Attached image/report ko dekh kar batao.') }]
   });
+  buildContentsWithAttachment(contents, b.attachment);
 
   let out;
   try {
@@ -460,7 +495,7 @@ router.use('/api/doctor', (req, res, next) => {
 
 router.get('/api/doctor/ping', (req, res) => res.json({ ok: true, kb: !!getDb() }));
 
-router.post('/api/doctor/chat', express.json({ limit: '200kb' }), (req, res) => {
+router.post('/api/doctor/chat', express.json({ limit: '8mb' }), (req, res) => {
   handleChat(req, res).catch((e) => {
     console.error('[doctor] chat crashed:', e);
     if (!res.headersSent) res.status(500).json({ error: 'Server error. Emergency ho to 112/108.' });

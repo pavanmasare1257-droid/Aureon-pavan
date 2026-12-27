@@ -267,10 +267,14 @@
 #adr .em button{background:#fff;color:#444;border:1px solid #ccc;font-weight:500}\
 #adr .bar{display:flex;gap:6px;padding:6px 12px 0}\
 #adr .bar button{flex:1;border:1px solid #e6dcc0;background:#fff;border-radius:10px;padding:8px;font-size:12.5px;color:#6b5200}\
+#adr .bar select{border:1px solid #e6dcc0;background:#fff;border-radius:10px;padding:8px 4px;font-size:12.5px;color:#6b5200;max-width:120px}\
 #adr .in{display:flex;gap:8px;padding:8px 12px 10px}\
 #adr .in textarea{flex:1;resize:none;height:44px;border:1px solid #e6dcc0;border-radius:12px;padding:10px;font-size:15px;font-family:inherit}\
 #adr .in button{border:0;border-radius:12px;background:#b8860b;color:#fff;padding:0 16px;font-weight:700;font-size:15px}\
-#adr .in button:disabled{opacity:.5}';
+#adr .in button:disabled{opacity:.5}\
+#adr .in button#adr-attach{background:#fff6dc;color:#b8860b;border:1px solid #e6dcc0;padding:0 12px;font-size:18px}\
+#adr-attach-preview{display:flex;align-items:center;gap:8px;margin:0 12px;padding:6px 10px;background:#fff6dc;border:1px solid #e6dcc0;border-radius:10px;font-size:12.5px;color:#6b5200}\
+#adr-attach-preview button{border:0;background:none;color:#a33;font-weight:700;font-size:14px;margin-left:auto}';
 
   var HTML = '\
 <div class="hd"><b>🩺 Aureon Doctor</b><a href="tel:112">🚨 112</a><button class="x" id="adr-x">✕</button></div>\
@@ -283,8 +287,16 @@
 <input id="adr-med" placeholder="Abhi chal rahi dawaiyan">\
 </details>\
 <div class="msgs" id="adr-msgs"></div>\
-<div class="bar"><button id="adr-sum">📝 Doctor ke liye summary</button><button id="adr-new">🔄 Naya chat</button></div>\
-<div class="in"><textarea id="adr-t" placeholder="Symptoms ya sawal likho…"></textarea><button id="adr-send">Bhejo</button></div>';
+<div class="bar">\
+<select id="adr-spec" title="Kis tarah ke doctor ke nazariye se samjhaye">\
+<option value="general">🩺 General</option><option value="cardiologist">❤️ Cardiologist</option>\
+<option value="neurologist">🧠 Neurologist</option><option value="dermatologist">🧴 Dermatologist</option>\
+<option value="ophthalmologist">👁️ Ophthalmologist</option></select>\
+<button id="adr-sum">📝 Doctor ke liye summary</button><button id="adr-new">🔄 Naya chat</button></div>\
+<div id="adr-attach-preview" style="display:none"></div>\
+<div class="in"><input id="adr-file" type="file" accept="image/png,image/jpeg,image/webp,application/pdf" style="display:none">\
+<button id="adr-attach" title="X-ray/skin photo/blood report attach karo">📎</button>\
+<textarea id="adr-t" placeholder="Symptoms ya sawal likho… (ya sirf report/image attach karke bhejo)"></textarea><button id="adr-send">Bhejo</button></div>';
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; });
@@ -375,13 +387,48 @@
     } finally { clearTimeout(t1); }
   }
 
+  var pendingAttachment = null; // { mimeType, dataBase64, name }
+
+  function clearAttachment() {
+    pendingAttachment = null;
+    if (els.attachPreview) { els.attachPreview.style.display = 'none'; els.attachPreview.innerHTML = ''; }
+    if (els.file) els.file.value = '';
+  }
+
+  function showAttachmentPreview(name) {
+    if (!els.attachPreview) return;
+    els.attachPreview.style.display = 'flex';
+    els.attachPreview.innerHTML = '📎 ' + name;
+    var x = document.createElement('button');
+    x.textContent = '✕';
+    x.onclick = clearAttachment;
+    els.attachPreview.appendChild(x);
+  }
+
+  function onFilePicked(e) {
+    var file = e.target.files && e.target.files[0];
+    if (!file) return;
+    if (file.size > 6 * 1024 * 1024) { addMsg('a', 'Ye file bahut badi hai (6MB se kam rakho).'); clearAttachment(); return; }
+    var reader = new FileReader();
+    reader.onload = function () {
+      var result = String(reader.result || '');
+      var base64 = result.split(',')[1] || '';
+      pendingAttachment = { mimeType: file.type, dataBase64: base64, name: file.name };
+      showAttachmentPreview(file.name);
+    };
+    reader.onerror = function () { addMsg('a', 'File read nahi ho payi.'); clearAttachment(); };
+    reader.readAsDataURL(file);
+  }
+
   async function send(text, educational, skipUserBubble) {
     text = String(text || '').trim();
-    if (!text || busy) return;
-    if (!skipUserBubble) addMsg('user', text);
+    var attachment = pendingAttachment;
+    if (!text && !attachment) return;
+    if (busy) return;
+    if (!skipUserBubble) addMsg('user', text || ('📎 ' + (attachment && attachment.name || 'attachment')));
 
     // Instant on-device red-flag check: no network wait in an emergency.
-    var f = RF && RF.detect(text);
+    var f = text && RF && RF.detect(text);
     if (f && !(f.bypass && educational)) {
       addEmergency({ title: f.title, message: f.message, numbers: f.numbers, bypass: f.bypass }, text);
       return;
@@ -392,11 +439,14 @@
     var wait = addMsg('a', '…');
     var slow = setTimeout(function () { wait.innerHTML = 'Server jaag raha hai, 30–60 sec lag sakte hain…'; }, 8000);
     try {
-      var j = await call({ message: text, history: history.slice(-8), intake: intake, educational: !!educational });
+      var payload = { message: text, history: history.slice(-8), intake: intake, educational: !!educational, specialist: els.spec ? els.spec.value : 'general' };
+      if (attachment) payload.attachment = { mimeType: attachment.mimeType, dataBase64: attachment.dataBase64 };
+      var j = await call(payload);
       wait.remove();
       if (j.emergency) { addEmergency(j.emergency, text); return; }
       addMsg('a', j.reply, { sources: j.sources });
-      history.push({ role: 'user', text: text }, { role: 'assistant', text: j.reply });
+      history.push({ role: 'user', text: text || ('[attached: ' + (attachment && attachment.name || 'file') + ']') }, { role: 'assistant', text: j.reply });
+      clearAttachment();
     } catch (e) {
       wait.remove();
       addMsg('a', (e && e.name === 'AbortError' ? 'Server se jawab nahi aaya.' : (e.message || 'Network error')) + '\nEmergency ho to seedha 112 / 108 call karo.');
@@ -425,7 +475,8 @@
   function reset() {
     history = [];
     els.msgs.innerHTML = '';
-    addMsg('a', 'Namaste! Main Aureon Doctor hoon. Apne symptoms ya medical sawal batao. Main jankari aur possibilities bata sakta hoon — diagnosis, dose ya treatment ka faisla doctor hi karega.');
+    clearAttachment();
+    addMsg('a', 'Namaste! Main Aureon Doctor hoon. Apne symptoms ya medical sawal batao, ya blood report/X-ray/skin photo attach (📎) karo. Main jankari aur possibilities bata sakta hoon — diagnosis, dose ya treatment ka faisla doctor hi karega.');
   }
 
   function build() {
@@ -445,13 +496,16 @@
       msgs: panel.querySelector('#adr-msgs'), t: panel.querySelector('#adr-t'), send: panel.querySelector('#adr-send'),
       sum: panel.querySelector('#adr-sum'), age: panel.querySelector('#adr-age'), sex: panel.querySelector('#adr-sex'),
       preg: panel.querySelector('#adr-preg'), pregL: panel.querySelector('#adr-preg-l'), all: panel.querySelector('#adr-all'),
-      med: panel.querySelector('#adr-med')
+      med: panel.querySelector('#adr-med'), spec: panel.querySelector('#adr-spec'), file: panel.querySelector('#adr-file'),
+      attach: panel.querySelector('#adr-attach'), attachPreview: panel.querySelector('#adr-attach-preview')
     };
     panel.querySelector('#adr-x').onclick = close;
     panel.querySelector('#adr-new').onclick = reset;
     els.sum.onclick = summary;
     els.send.onclick = function () { var v = els.t.value; els.t.value = ''; send(v); };
     els.sex.onchange = function () { els.pregL.style.display = els.sex.value === 'female' ? 'block' : 'none'; };
+    els.attach.onclick = function () { els.file.click(); };
+    els.file.onchange = onFilePicked;
     reset();
   }
 

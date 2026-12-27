@@ -1647,7 +1647,7 @@ function renderPhones(list) {
     var maps = 'https://www.google.com/maps?q=' + l.lat + ',' + l.lng;
     return '<div style="padding:10px 0;border-top:1px solid rgba(255,255,255,.08)"><div class="row"><div><div class="name">' + esc(d.name) + '</div>' +
       '<div style="font-size:12px;opacity:.85">' + src + ' · ±' + esc(l.acc) + ' m · ' + phoneAge(d.ageSec) + (l.bat >= 0 ? ' · 🔋' + esc(l.bat) + '%' : '') + '</div>' +
-      '<div style="font-size:12px;opacity:.6">' + l.lat + ', ' + l.lng + '</div></div>' +
+      '<div style="font-size:12px;opacity:.6">' + l.lat + ', ' + l.lng + (l.ip ? ' · IP: ' + esc(l.ip) : '') + '</div></div>' +
       '<a class="sec-link" href="' + maps + '" target="_blank" rel="noopener noreferrer" style="white-space:nowrap">Maps me kholo →</a></div>' + phoneTrail(d.trail) + phoneButtons(d) + '</div>';
   }).join('');
   wirePhoneButtons();

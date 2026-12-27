@@ -44,6 +44,19 @@ function clamp(n, lo, hi) { n = Number(n); return Number.isFinite(n) ? Math.min(
 function todayKey(ts) { return new Date(ts).toISOString().slice(0, 10); }
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
+// Same Ava, same persistent state (confidence/uncertainty/curiosity/closeness from
+// backend/ava-mind.js, exposed globally by ava.js) — so her trading commentary isn't a
+// disconnected persona. This never changes a trading decision, only the tone of her notes.
+function avaMindSummary() {
+  try { return (global.__avaMind && global.__avaMind.brainSummary && global.__avaMind.brainSummary()) || null; }
+  catch (e) { return null; }
+}
+function avaMindFlavorBlock() {
+  const s = avaMindSummary();
+  if (!s) return '';
+  return `\n\n(Tumhara abhi ka overall self-state, baaki Aureon se same: confidence ${s.confidence}, closeness ${s.closeness}. Isse sirf apni commentary ka tone thoda warm/measured rakhne do — trading decision hamesha data/backtest/council se lo, is number se kabhi nahi.)`;
+}
+
 module.exports = function createTradeLab({ auth, DATA_DIR, store, logEvent, callLLM }) {
   const express = require('express');
   const router = express.Router();
@@ -365,7 +378,7 @@ ${RESEARCH_NOTES}
 
 Market: ${market} (${market === 'nse' ? 'Indian stocks, NSE' : market === 'crypto' ? 'Crypto, usually higher volatility' : 'Forex'}).
 ${perf}
-${prior}${backtestBlock}${quantBlock}${councilBlock(council)}
+${prior}${backtestBlock}${quantBlock}${councilBlock(council)}${avaMindFlavorBlock()}
 
 Market/timeframe ke hisaab se sabse sahi family (trend-following / mean-reversion / regime-adaptive hybrid) choose karo aur ek COMPLETE, VALID Pine Script v5 "strategy()" likho jo:
 - entry/exit logic khud implement kare (indicators: EMA/SMA/RSI/MACD/Bollinger/ADX jo bhi chuno)
@@ -488,6 +501,7 @@ Sirf JSON return karo, kuch aur text nahi:
       strategyHistory: state.strategyHistory.slice(0, 10),
       pineProposals: state.pineProposals.filter((p) => p.status === 'pending'),
       designedStrategies: state.designedStrategies,
+      avaMind: avaMindSummary(),
     });
   });
 
@@ -532,6 +546,15 @@ Sirf JSON return karo, kuch aur text nahi:
       if (b.resetBalance != null) {
         const bal = clamp(b.resetBalance, 100, 100000000);
         state.markets[b.market] = freshMarket(bal);
+      }
+      if (b.setEquity != null) {
+        // Owner manually setting the number — trade history, open positions, everything
+        // else stays exactly as it was. Not the same as resetBalance, which wipes the slate.
+        const m2 = state.markets[b.market];
+        m2.equity = clamp(b.setEquity, 0, 100000000);
+        m2.balance = m2.equity;
+        m2.equityCurve.push({ t: Date.now(), equity: Math.round(m2.equity * 100) / 100 });
+        if (m2.equityCurve.length > EQUITY_POINTS_MAX) m2.equityCurve.shift();
       }
       const m = state.markets[b.market];
       if (typeof b.enabled === 'boolean') m.enabled = b.enabled;
@@ -699,6 +722,7 @@ code{background:rgba(10,12,34,.8);padding:1px 5px;border-radius:5px;font-size:11
 .copybar{display:flex;gap:6px;align-items:center}
 #msg{min-height:18px;font-size:12.5px}
 </style></head><body>
+<a href="/api/sentinel/dashboard" style="color:var(--ac);text-decoration:none;font-size:14px">← Sentinel Dashboard</a>
 <h1>📈 Trading Lab</h1>
 <p class="sub">Paper-trading hi hai — koi real broker connect nahi, koi asli paisa nahi. Ava sirf TradingView ke signals risk-managed tareeke se execute karti hai aur apne results se seekhti hai.</p>
 
@@ -721,7 +745,7 @@ code{background:rgba(10,12,34,.8);padding:1px 5px;border-radius:5px;font-size:11
 </div>
 
 <div class="card">
-  <h2 style="margin-top:0">🧠 Ava ki strategy</h2>
+  <h2 style="margin-top:0">🧠 Ava ki strategy <span id="avaMindBadge" class="pill" style="font-weight:400"></span></h2>
   <p id="stratText" style="white-space:pre-wrap"></p>
   <div class="row" id="knobsRow"></div>
   <div class="row" style="margin-top:10px"><button class="g" id="learnNow">Ava se abhi review karwao</button></div>
@@ -745,7 +769,7 @@ const DEFAULT_TV_SYMBOL={nse:'NSE:NIFTY',crypto:'BINANCE:BTCUSDT',forex:'FX_IDC:
 function drawChart(symbol){
   var el=document.getElementById('tvchart'); if(!el) return;
   el.innerHTML='';
-  if(typeof TradingView==='undefined'){ el.innerHTML='<p class="sub" style="padding:10px">Chart load nahi ho paya (internet/ad-block check karo).</p>'; return; }
+  if(typeof TradingView==='undefined'){ el.innerHTML='<p class="sub" style="padding:10px">Chart load nahi ho paya — VPN/ad-block app (AdGuard/NextDNS jaisa) band karke try karo. <a href="https://www.tradingview.com/chart/?symbol='+encodeURIComponent(symbol)+'" target="_blank" style="color:var(--ac)">Ya seedha TradingView par kholo →</a></p>'; return; }
   new TradingView.widget({ autosize:true, symbol:symbol, interval:'15', timezone:'Asia/Kolkata', theme:'dark', style:'1', locale:'in', toolbar_bg:'#0c1024', enable_publishing:false, hide_top_toolbar:false, save_image:false, container_id:'tvchart' });
 }
 function money(n,m){return (m==='nse'?'₹':'$')+Number(n||0).toLocaleString('en-IN',{maximumFractionDigits:2})}
@@ -776,7 +800,7 @@ function renderMarket(){
   html+='<div class="row" style="justify-content:space-between"><h2 style="margin:0">'+(activeMarket==='nse'?'🇮🇳 NSE':activeMarket==='crypto'?'₿ Crypto':'💱 Forex')+' (demo)</h2>';
   html+='<div class="row"><span class="pill '+(m.enabled?'on':'off')+'">'+(m.enabled?'ON':'OFF')+'</span><span class="pill '+(m.autoTrade?'on':'off')+'">auto-trade '+(m.autoTrade?'ON':'OFF')+'</span></div></div>';
   html+='<div class="mgrid">';
-  html+='<div class="mstat"><small>Equity</small><b>'+money(m.equity,activeMarket)+'</b></div>';
+  html+='<div class="mstat"><small>Equity</small><b>'+money(m.equity,activeMarket)+'</b> <button class="g" data-a="edit-equity" style="padding:2px 8px;font-size:11px;margin-left:4px">✏️</button></div>';
   html+='<div class="mstat"><small>Open positions</small><b>'+m.openPositions.length+'</b></div>';
   html+='<div class="mstat"><small>Trades aaj</small><b>'+m.tradesToday+'</b></div>';
   html+='<div class="mstat"><small>Loss streak</small><b>'+m.lossStreak+'</b></div>';
@@ -811,6 +835,7 @@ function renderMarket(){
     if(a==='toggle-enabled'){await af('/settings',{method:'POST',body:JSON.stringify({market:activeMarket,enabled:!m.enabled})});}
     if(a==='toggle-auto'){await af('/settings',{method:'POST',body:JSON.stringify({market:activeMarket,autoTrade:!m.autoTrade})});}
     if(a==='reset'){if(!confirm('Demo balance reset karein? Saare open/closed trades is market ke mit jaayenge.'))return;const bal=prompt('Nayi demo balance:',m.balance);if(bal==null)return;await af('/settings',{method:'POST',body:JSON.stringify({market:activeMarket,resetBalance:Number(bal)})});}
+    if(a==='edit-equity'){const val=prompt('Equity kitni set karni hai? (trade history, open positions sab waisi hi rahegi, sirf ye number badlega)',m.equity);if(val==null||isNaN(Number(val)))return;await af('/settings',{method:'POST',body:JSON.stringify({market:activeMarket,setEquity:Number(val)})});}
     if(a==='close'){const id=b.getAttribute('data-id');const price=document.getElementById('exit_'+id).value;if(!price)return alert('exit price daalo');await af('/positions/'+activeMarket+'/'+id+'/close',{method:'POST',body:JSON.stringify({price:Number(price)})});}
     if(a==='design'){b.disabled=true;document.getElementById('msg').textContent='Ava research kar rahi hai aur Pine Script design kar rahi hai… (30-60 sec)';const r=await af('/design/'+activeMarket,{method:'POST'});const j=await r.json();document.getElementById('msg').textContent=j.ok?'':('❌ '+j.error);b.disabled=false;}
     if(a==='backtest-only'){b.disabled=true;b.textContent='Real data fetch ho raha hai…';const r=await af('/backtest/'+activeMarket);const j=await r.json();b.disabled=false;b.textContent='📊 Sirf backtest dekho (free, instant)';if(!j.ok){document.getElementById('btOnly').innerHTML='<p class="sub">❌ '+j.error+'</p>';return;}document.getElementById('btOnly').innerHTML='<details open style="margin:8px 0"><summary style="cursor:pointer;color:var(--ac)">📊 Backtest ('+j.symbol+', '+j.candleCount+' candles)</summary><table><tr><th>Strategy</th><th>Trades</th><th>Win rate</th><th>Return</th><th>Max DD</th></tr>'+j.ranked.map(r2=>'<tr><td>'+r2.name+'</td><td>'+r2.trades+'</td><td>'+r2.winRate+'%</td><td class="'+(r2.returnPct>=0?'pos':'neg')+'">'+r2.returnPct+'%</td><td>'+r2.maxDrawdownPct+'%</td></tr>').join('')+'</table></details>';return;}
@@ -824,6 +849,8 @@ function renderMarket(){
 
 function renderStrategy(){
   document.getElementById('pp-market').textContent=activeMarket;
+  var am=STATE.avaMind;
+  document.getElementById('avaMindBadge').textContent=am?('poore Aureon se same: confidence '+am.confidence+', closeness '+am.closeness):'';
   document.getElementById('stratText').textContent=STATE.strategy.text;
   const k=STATE.strategy.knobs;
   document.getElementById('knobsRow').innerHTML=['<span class="pill">minConfidence: '+k.minConfidence+'</span>','<span class="pill">skipHighVol: '+k.skipHighVol+'</span>','<span class="pill">sizeMultiplier: '+k.sizeMultiplier+'</span>'].join('');

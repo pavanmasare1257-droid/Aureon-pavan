@@ -267,6 +267,10 @@ module.exports = function createAva({ getDb, admin, callGemini: callGeminiRaw, c
   // ---------------- v2: screen memory, discoveries, self-reflection ----------------
   const extra = require('./ava-extra')({ router, auth, getDb, callGemini, helpers: { newId, norm, parseJSON, limited, sameCode } });
   const mind = require('./ava-mind')({ router, auth, callGemini, helpers: { newId, norm, parseJSON, limited }, kv: extra.kv, redact: extra.redact });
+  // Same Ava, same "mind" (confidence/uncertainty/curiosity/closeness), everywhere in the app —
+  // Trading Lab (backend/trade-lab.js) reads this so her trading commentary carries the same
+  // persistent state as the main chat, instead of being a disconnected persona of its own.
+  global.__avaMind = mind;
   // Ava Lab (Sentinel dashboard, backend/ava-self.js): lets Ava write her own upgrade drafts with HER brain and read her live signals.
   // Read-only hook: it can only produce text; files are changed solely by the owner's Approve click in Sentinel.
   global.__avaSelf = {

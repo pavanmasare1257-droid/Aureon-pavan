@@ -94,6 +94,8 @@ if (process.env.FIREBASE_SERVICE_ACCOUNT) {
 app.use('/api/sentinel', sentinelDashboard);
 app.use('/api/security', security.router);
 app.use('/api/skills', skills.createRouter({ express, verifyAuth, getDb: () => db }));
+// ---------- Vision: on-demand "samne kya hai bata do" camera description (backend/vision/) ----------
+app.use('/api/vision', require('./vision').createRouter({ express, requireAuth: verifyAuth }));
 // CyberCore (v62): authorized defensive security ASSESSMENT for external targets the owner
 // has permission to test — separate from /api/security above, which protects this backend
 // itself. Reuses the existing llm-text.js AI entry point for the AI-analysis endpoint, no
