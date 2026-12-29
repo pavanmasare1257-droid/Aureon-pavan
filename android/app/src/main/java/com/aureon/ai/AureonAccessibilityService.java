@@ -31,6 +31,8 @@ public class AureonAccessibilityService extends AccessibilityService {
     @Override public void onServiceConnected() { instance = this; AvaTeach.attach(this); }
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
         try { AvaTeach.onEvent(this, event); } catch (Throwable ignored) { }
+        try { GameTeacher.onEvent(this, event); } catch (Throwable t) { android.util.Log.w("GameTeacher", t); }
+        try { AureonChatAssist.onEvent(this, event); } catch (Throwable t) { android.util.Log.w("AureonChatAssist", t); }
         if (event != null && event.getEventType() != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
             lastScreenText = readScreen();
             maybeAnnounceAlarm(lastScreenText);
@@ -39,6 +41,7 @@ public class AureonAccessibilityService extends AccessibilityService {
     @Override public void onInterrupt() {}
     @Override public void onDestroy() { if (instance == this) instance = null; super.onDestroy(); }
 
+    static AureonAccessibilityService current() { return instance; }
     public static boolean isEnabled() { return instance != null; }
     public static String readScreen() { return instance == null ? "" : instance.readScreenInternal(); }
 
@@ -220,6 +223,13 @@ public class AureonAccessibilityService extends AccessibilityService {
         if (instance == null || android.os.Build.VERSION.SDK_INT < 24) return false;
         Path path = new Path(); path.moveTo(x, y);
         GestureDescription.StrokeDescription stroke = new GestureDescription.StrokeDescription(path, 0, 80);
+        return instance.dispatchGesture(new GestureDescription.Builder().addStroke(stroke).build(), null, null);
+    }
+
+    public static boolean swipe(float x1, float y1, float x2, float y2, int ms) {
+        if (instance == null || android.os.Build.VERSION.SDK_INT < 24) return false;
+        Path path = new Path(); path.moveTo(x1, y1); path.lineTo(x2, y2);
+        GestureDescription.StrokeDescription stroke = new GestureDescription.StrokeDescription(path, 0, Math.max(50, Math.min(ms, 3000)));
         return instance.dispatchGesture(new GestureDescription.Builder().addStroke(stroke).build(), null, null);
     }
 

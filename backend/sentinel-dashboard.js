@@ -874,7 +874,12 @@ try {
 try {
   const tradeLab = require('./trade-lab')({ auth, DATA_DIR, store, logEvent, callLLM });
   router.use('/trade-lab-api', tradeLab.router);
-  router.get('/trade-lab', (req, res) => auth.dashboard(req, res, () => res.send(tradeLab.page)));
+  router.get('/trade-lab', (req, res) => auth.dashboard(req, res, () => {
+    // sirf is page par TradingView ka chart allow (baaki pages sakht hi rehte hain)
+    const csp = String(res.getHeader('Content-Security-Policy') || '');
+    if (csp) res.setHeader('Content-Security-Policy', csp.replace("script-src 'self'", "script-src 'self' https://s3.tradingview.com").replace("frame-src 'self'", "frame-src 'self' https://*.tradingview.com https://*.tradingview-widget.com"));
+    res.send(tradeLab.page);
+  }));
 } catch (e) { console.error('[sentinel] Trading Lab disabled:', e.message); }
 
 // ---------------- Ava Studio: multi-pass professional projects + "best UI" tournament (backend/ava-studio.js) ----------------
@@ -1265,6 +1270,7 @@ ${THEME_TAGS}
     <div class="summary-bar" id="summary"></div>
     <div class="card" id="phones-card" style="margin:12px 0;display:none">
       <h2 style="margin:0 0 8px">📍 Mere phones <span id="phones-live" style="font-size:11px;font-weight:400;opacity:.7"></span></h2>
+      <div id="phones-map"></div>
       <div id="phones"></div>
       <div id="phones-msg" style="font-size:12px;opacity:.85;margin-top:6px"></div>
     </div>
@@ -1634,10 +1640,31 @@ function wirePhoneButtons() {
     });
   });
 }
+// Map alag div me hai: list har 10 sec redraw hoti hai, map sirf jagah badalne par reload ho
+function renderPhoneMaps(list) {
+  var box = document.getElementById('phones-map');
+  var seen = {};
+  list.forEach(function (d) {
+    var l = d.last; if (!l) return;
+    var la = Number(l.lat), ln = Number(l.lng), k = 0.005, id = 'map-' + d.id;
+    var src = 'https://www.openstreetmap.org/export/embed.html?bbox=' + [(ln - k).toFixed(4), (la - k).toFixed(4), (ln + k).toFixed(4), (la + k).toFixed(4)].join('%2C') + '&layer=mapnik&marker=' + la.toFixed(4) + '%2C' + ln.toFixed(4);
+    var f = document.getElementById(id);
+    if (!f) {
+      f = document.createElement('iframe'); f.id = id; f.title = 'Map: ' + d.name; f.referrerPolicy = 'origin';
+      f.style.cssText = 'width:100%;height:240px;border:0;border-radius:12px;margin:6px 0';
+      box.appendChild(f);
+    }
+    if (f.getAttribute('src') !== src) f.setAttribute('src', src);
+    seen[id] = 1;
+  });
+  Array.prototype.slice.call(box.children).forEach(function (f) { if (!seen[f.id]) box.removeChild(f); });
+}
 function renderPhones(list) {
   var card = document.getElementById('phones-card');
-  if (!list || !list.length) { card.style.display = 'none'; return; }
+  if (!Array.isArray(list)) return;
   card.style.display = '';
+  renderPhoneMaps(list);
+  if (!list.length) { document.getElementById('phones').innerHTML = '<div style="font-size:13px;opacity:.8">Abhi koi phone registered nahi. Phone par Aureon > Away mode > "Phone ki location" se location sharing chalu karo.</div>'; return; }
   var anyLive = list.some(function (d) { return d.ageSec != null && d.ageSec < 45; });
   document.getElementById('phones-live').textContent = anyLive ? '● live' : '';
   document.getElementById('phones').innerHTML = list.map(function (d) {

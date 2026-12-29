@@ -1249,6 +1249,9 @@ async function executeAgentAction(name, args) {
     case 'open_love_camera': return await AureonActions.openLoveCamera(args);
     case 'make_call': return await AureonActions.makeCall(args);
     case 'send_sms': return await AureonActions.sendSms(args);
+    case 'set_timed_reminder': return await AureonActions.setReminder(args);
+    case 'list_timed_reminders': return await AureonActions.listReminders();
+    case 'cancel_timed_reminder': return await AureonActions.cancelReminder(args);
     case 'set_alarm': return await AureonActions.setAlarm(args);
     case 'search_web': return await AureonActions.searchWeb(args);
     case 'open_url': return await AureonActions.openUrl(args);
@@ -1273,6 +1276,9 @@ function describeAgentAction(name, args, result) {
     case 'open_love_camera': return `Opened Love Camera`;
     case 'make_call': return `Calling ${args.number}…`;
     case 'send_sms': return `Sent to ${args.number}`;
+    case 'set_timed_reminder': return `Reminder lag gaya: ${String(args.at).replace('T', ' ')} — ${args.text}`;
+    case 'list_timed_reminders': return result.reminders;
+    case 'cancel_timed_reminder': return 'Reminder hata diya';
     case 'set_alarm': return `Alarm set for ${result.alarmSet || `${args.hour}:${args.minute}`}`;
     case 'search_web': return `Searching: ${args.query}`;
     case 'open_url': return `Opened ${result.opened || args.url}`;

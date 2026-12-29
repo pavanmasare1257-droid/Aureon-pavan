@@ -70,6 +70,14 @@ function validateFiles(files) {
   return null;
 }
 
+// Autopilot: kya tests.json asli test hai?
+function testsOk(text) {
+  try {
+    const t = JSON.parse(text);
+    return Array.isArray(t) && t.length >= 2 && t.every((x) => Array.isArray(x.steps) && x.steps.some((s) => s[0] === 'see'));
+  } catch (e) { return false; }
+}
+
 // ---- minimal ZIP reader (GitHub artifacts are plain zips) — no extra dependency
 function unzipFirst(buf, pred) {
   let eocd = -1;
@@ -110,19 +118,23 @@ const SYSTEM = [
   '- Accessible: labels, contrast, focus states. No console errors. No eval, no document.write.',
   '- Keep the file complete but compact (aim for 25–60 KB). It MUST end with </html>.',
   '',
+  '- Also write tests.json: 3 to 8 behaviour tests covering every requested feature. JSON array of {"name":"..","steps":[["click","#id"],["fill","#id","text"],["select","#id","value"],["reload"],["see","visible text"],["notsee","text"]]}. Each test needs a "see" step and starts from a fresh install. Use id selectors that exist in your HTML. Test that saved data survives reload.',
+  '',
   'OUTPUT FORMAT (exactly):',
   '===META===',
   'name: <short app name, 1-3 words>',
   'color: <#RRGGBB main accent colour>',
   '===FILE index.html===',
   '<!DOCTYPE html> ... </html>',
+  '===FILE tests.json===',
+  '[ ... ]',
   '===END===',
 ].join('\n');
 
 function buildUserPrompt({ prompt, name, whatsapp, existing, instruction }) {
   const wa = String(whatsapp || '').replace(/[^0-9]/g, '');
   if (existing) {
-    return 'Here is the current app (index.html). Apply the requested change and return the FULL updated file in the exact output format. Keep everything that already works.\n\nREQUESTED CHANGE:\n' +
+    return 'Here is the current app (index.html). Apply the requested change and return the FULL updated index.html AND a matching tests.json in the exact output format. Keep everything that already works.\n\nREQUESTED CHANGE:\n' +
       String(instruction || '').slice(0, 2000) + '\n\nCURRENT index.html:\n' + existing.slice(0, 120000);
   }
   return 'Build this app:\n' + String(prompt || '').slice(0, 3000) +
@@ -223,7 +235,7 @@ function factory(opts) {
       const extra = i ? '\n\nIMPORTANT: your previous answer was invalid (' + lastErr + '). Return the complete file in the exact format and make sure it ends with </html>. Make it more compact if needed.' : '';
       const text = await askAI(user + extra);
       const parsed = parseGenerated(text);
-      const bad = validateFiles(parsed.files);
+      const bad = validateFiles(parsed.files) || (!args.existing && !testsOk(parsed.files['tests.json']) ? 'tests.json missing ya kamzor' : null);
       if (!bad) draft = parsed; else lastErr = bad;
     }
     if (!draft) throw new Error('AI ka jawab sahi format me nahi aaya (' + lastErr + '). Dobara try karo.');
@@ -231,7 +243,7 @@ function factory(opts) {
     try {                                                  // quality pass (new apps only); keep the draft if the review is not valid / not better
       if (onStep) onStep('Ava apna kaam review karke polish kar rahi hai…');
       const rv = parseGenerated(await askAI(REVIEW + Object.entries(draft.files).map(([n, c]) => '===FILE ' + n + '===\n' + c).join('\n').slice(0, 90000)));
-      if (!validateFiles(rv.files) && rv.files['index.html'].length >= draft.files['index.html'].length * 0.85) return { meta: Object.assign({}, draft.meta, rv.meta), files: rv.files };
+      if (!validateFiles(rv.files) && rv.files['index.html'].length >= draft.files['index.html'].length * 0.85) return { meta: Object.assign({}, draft.meta, rv.meta), files: Object.assign({}, draft.files, rv.files, testsOk(rv.files['tests.json']) ? {} : { 'tests.json': draft.files['tests.json'] || '[]' }) };
     } catch (e) { /* keep the draft */ }
     return draft;
   }
@@ -254,8 +266,9 @@ function factory(opts) {
   async function dispatchBuild(j) {
     touch(j, { status: 'queued', step: 'GitHub Actions ko bheja' });
     const when = Date.now();
-    if (j.kind === 'aureon') await dispatch(AUREON_WORKFLOW, { jobId: j.id });
-    else await dispatch(GEN_WORKFLOW, { slug: j.slug, appName: j.name, appId: j.appId, color: j.color || '#0E7C66', jobId: j.id, appsBranch: appsBranch() });
+    j.buildId = newId(); j.runId = null; j.runUrl = '';
+    if (j.kind === 'aureon') await dispatch(AUREON_WORKFLOW, { jobId: j.buildId });
+    else await dispatch(GEN_WORKFLOW, { slug: j.slug, appName: j.name, appId: j.appId, color: j.color || '#0E7C66', jobId: j.buildId, appsBranch: appsBranch() });
     touch(j, { dispatchedAt: when });
   }
 
@@ -294,7 +307,7 @@ function factory(opts) {
     const wf = j.kind === 'aureon' ? AUREON_WORKFLOW : GEN_WORKFLOW;
     const r = await gh('/actions/workflows/' + wf + '/runs?event=workflow_dispatch&per_page=20');
     const runs = (r && r.workflow_runs) || [];
-    return runs.find((x) => String(x.display_title || x.name || '').includes('APK ' + j.id)) || null;
+    return runs.find((x) => String(x.display_title || x.name || '').includes('APK ' + (j.buildId || j.id))) || null;
   }
   async function refresh(j) {
     if (!['queued', 'building'].includes(j.status)) return;
@@ -310,9 +323,39 @@ function factory(opts) {
       const run = await gh('/actions/runs/' + j.runId);
       if (run.status === 'completed') {
         if (run.conclusion === 'success') { touch(j, { status: 'done', step: 'APK tayyar ✅' }); notifySafe(j); }
-        else fail(j, 'Build fail hua (' + run.conclusion + ')');
+        else if (['queued', 'building'].includes(j.status)) await autoFix(j, run.conclusion);
       } else touch(j, { status: run.status === 'queued' ? 'queued' : 'building', step: run.status === 'queued' ? 'Line me hai…' : 'APK ban rahi hai (3–6 min)…' });
     } catch (e) { /* transient (rate limit / network): keep status, try again next tick */ }
+  }
+  // Autopilot: test fail ho to report padho, code theek karo, dobara build. tests.json kabhi nahi badalta.
+  const MAX_FIX = Number(process.env.APK_FIX_ROUNDS || 5);
+  async function testReport(j) {
+    const arts = await gh('/actions/runs/' + j.runId + '/artifacts');
+    const art = ((arts && arts.artifacts) || []).find((a) => /^report-/.test(a.name) && !a.expired);
+    if (!art) return null;
+    const res = await doFetch(art.archive_download_url, { headers: { Authorization: 'Bearer ' + token(), 'User-Agent': 'aureon-apk-studio' } });
+    if (!res.ok) return null;
+    const f = unzipFirst(Buffer.from(await res.arrayBuffer()), (n) => /\.json$/.test(n));
+    return f && JSON.parse(f.data.toString('utf8'));
+  }
+  async function autoFix(j, conclusion) {
+    touch(j, { status: 'generating', step: 'Fail hua, report padh raha hoon…' }); // turant, taaki do baar na chale
+    try {
+      const report = j.kind === 'generated' ? await testReport(j) : null;
+      const errors = report && (report.tests || []).filter((t) => t.status !== 'PASS').map((t) => t.name + ': ' + t.errors.join('; ')).join('\n');
+      if (!errors) return fail(j, 'Build fail hua (' + conclusion + ')');
+      const round = (j.round || 0) + 1;
+      if (round > MAX_FIX) return fail(j, MAX_FIX + ' baar fix ke baad bhi test fail: ' + errors.slice(0, 200));
+      touch(j, { round, step: 'Autopilot fix ' + round + '/' + MAX_FIX + '…' });
+      const html = await readAppFile(j.slug, 'index.html');
+      const tests = await readAppFile(j.slug, 'tests.json');
+      const out = parseGenerated(await askAI('Automated tests fail ho rahe hain. index.html theek karo. tests.json MAT badlo. Sirf ===FILE index.html=== aur ===END=== wale format me poori file do.\n\nFAILURES:\n' + errors.slice(0, 3000) + '\n\ntests.json:\n' + tests + '\n\nindex.html:\n' + html.slice(0, 100000)));
+      const bad = validateFiles(out.files);
+      if (j.cancelled) return;
+      if (bad) return fail(j, 'Fix ka code galat aaya (' + bad + ')');
+      await putFile('apps/' + j.slug + '/www/index.html', out.files['index.html'], 'Autopilot fix ' + round + ': ' + j.slug);
+      await dispatchBuild(j);
+    } catch (e) { fail(j, e); }
   }
   async function refreshAll() { for (const j of jobs.filter(active)) await refresh(j); }
   const timer = setInterval(() => { refreshAll().catch(() => {}); }, 20000);
@@ -507,8 +550,8 @@ $('go').onclick=async function(){
 $('au').onclick=async function(){try{await api('/api/apk/aureon',{method:'POST',body:'{}'});load();}catch(e){alert(e.message);}};
 async function rev(id){var t=prompt('Kya badalna hai?');if(!t)return;try{await api('/api/apk/jobs/'+id+'/revise',{method:'POST',body:JSON.stringify({instruction:t})});load();}catch(e){alert(e.message);}}
 load();setInterval(load,6000);
-</script></body></html>`;
+</script><script src="/api/ava/widget.js" defer></script></body></html>`;
 
 module.exports = factory;
 module.exports.summary = () => (current ? current.summary() : null);
-module.exports._t = { slugify, appIdFor, parseGenerated, validateFiles, unzipFirst, SYSTEM, buildUserPrompt };
+module.exports._t = { testsOk, slugify, appIdFor, parseGenerated, validateFiles, unzipFirst, SYSTEM, buildUserPrompt };

@@ -332,9 +332,17 @@ module.exports = function createAva({ getDb, admin, callGemini: callGeminiRaw, c
     res.set('Cache-Control', 'public, max-age=300').type('application/javascript').sendFile(p);
   });
 
+  function ownerReports() {
+    const out = {};
+    try { out.trade = { paper: global.__tradeLabSummary && global.__tradeLabSummary(), analysis: global.__tradeAnalysis && global.__tradeAnalysis() }; } catch (e) { /* optional */ }
+    try { out.scans = require('./cybercore/history').listScans({ limit: 3 }); } catch (e) { /* optional */ }
+    return out;
+  }
+
   router.get('/brain', auth, (req, res) => {
     res.json({
       ...extra.brainExtras(req.avaWho, req.avaIsOwner),
+      ...(req.avaIsOwner ? ownerReports() : {}),
       mind: mind.brainSummary(),
       knowledge: facts.slice(0, 12).map(({ topic, fact, why, createdAt }) => ({ topic, fact, why, createdAt })),
       thoughts: thoughts.slice(0, 5),
@@ -385,6 +393,8 @@ module.exports = function createAva({ getDb, admin, callGemini: callGeminiRaw, c
       if (k) system += `\n\nThings you (Ava) learned recently on your own — use them when relevant:\n${k}`;
       system += extra.promptBlock() + extra.sentinelBlock(req.avaIsOwner) + mind.promptBlock(String((messages[messages.length - 1] || {}).content || ''), req.avaIsOwner);
 
+      if (req.avaIsOwner) system += await require('./owner-memory').forChat((messages[messages.length - 1] || {}).content);
+
       let reply;
       try {
         reply = await callGemini(messages, system, false);
@@ -394,7 +404,7 @@ module.exports = function createAva({ getDb, admin, callGemini: callGeminiRaw, c
       }
       if (typeof reply !== 'string') reply = 'Hmm, kuch gadbad ho gayi — dobara bolo?';
       const lastQ = messages[messages.length - 1].content;
-      if (extra.isComplex(lastQ) && !/\[\[BRIEF/.test(reply)) reply = await extra.refine(lastQ, reply); // refine would drop the [[BRIEF]] card marker
+      if (process.env.AVA_REFINE === '1' && extra.isComplex(lastQ) && !/\[\[BRIEF/.test(reply)) reply = await extra.refine(lastQ, reply); // refine would drop the [[BRIEF]] card marker
       extra.logTurn(lastQ, reply);
       mind.logTurn(lastQ, reply, req.avaIsOwner);
 

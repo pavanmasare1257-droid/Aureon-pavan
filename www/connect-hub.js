@@ -339,6 +339,43 @@
     }));
     if (st.active) bar.appendChild(btn('Band karo', async function () { var j = await mapi('/revoke', 'POST', {}); if (j.ok) { loadMcp.keep = false; loadMcp(); } else say('mc-msg', j.error, true); }));
     box.appendChild(bar); box.appendChild(out);
+    box.appendChild(chatAssistBox());
+    box.appendChild(gameBotBox());
+  }
+
+  function gameBotBox() {
+    var box = el('div', 'margin-top:18px');
+    box.appendChild(el('div', 'font-weight:700;margin-bottom:4px', 'Game Bot'));
+    box.appendChild(el('div', 'font-size:12px;opacity:.75;line-height:1.5;margin-bottom:6px', 'Ek baar SEEKHO se sikhao. Auto ON ho to wahi game kholte hi bot khud khelega. Sirf single-player games.'));
+    function call(name, args, ok) {
+      var A = plugin(); if (!A || !A[name]) return say('mc-msg', 'Ye sirf Android app me chalta hai.', true);
+      A[name](args).then(function () { if (ok) say('mc-msg', ok); });
+    }
+    box.appendChild(btn('Game Bot kholo', function () { call('openGameBot', {}); }));
+    box.appendChild(btn('Auto ON', function () { call('setGameBotAuto', { on: true }, 'Game Bot auto ON.'); }, 'margin-left:8px'));
+    box.appendChild(btn('Auto OFF', function () { call('setGameBotAuto', { on: false }, 'Game Bot auto OFF.'); }, 'margin-left:8px'));
+    return box;
+  }
+
+  function chatAssistBox() {
+    var box = el('div', 'margin-top:18px');
+    box.appendChild(el('div', 'font-weight:700;margin-bottom:4px', 'Ava Chat Assist'));
+    box.appendChild(el('div', 'font-size:12px;opacity:.75;line-height:1.5;margin-bottom:6px', 'Chat apps par Ava ka bubble aayega. Bubble dabane par screen par dikh rahi chat AI server ko jaati hai aur 3 reply milte hain. Bhejna tum hi karoge.'));
+    box.appendChild(btn('ON karo', async function () {
+      var A = plugin(); if (!A || !A.chatAssistStart) return say('mc-msg', 'Ye sirf Android app me chalta hai.', true);
+      try {
+        var res = await fetch(base() + '/api/chatassist/start', { method: 'POST', headers: await authHeaders() });
+        var j = await res.json();
+        if (!j.ok) return say('mc-msg', j.error || 'Start nahi hua', true);
+        await A.chatAssistStart({ backendUrl: base(), key: j.key });
+        say('mc-msg', 'Chat Assist ON. WhatsApp kholo.');
+      } catch (e) {
+        if (String((e && e.message) || e).indexOf('accessibility_off') >= 0) { say('mc-msg', 'Pehle Accessibility me Aureon ON karo.', true); A.openAccessibilitySettings(); }
+        else say('mc-msg', 'Start nahi hua.', true);
+      }
+    }));
+    box.appendChild(btn('OFF', function () { var A = plugin(); if (A && A.chatAssistStop) A.chatAssistStop(); say('mc-msg', 'Chat Assist OFF.'); }, 'margin-left:8px'));
+    return box;
   }
 
   /* ============================ App Agent: "Ava, is app me ye karo" ============================ */

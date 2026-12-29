@@ -42,6 +42,27 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - uses: actions/checkout@v4
+        with:
+          path: tool
+
+      - name: Test gate (a failing test stops the APK)
+        env:
+          SLUG: ${{ inputs.slug }}
+        run: |
+          if [ ! -f "src/apps/$SLUG/www/tests.json" ]; then echo "::warning::NOT TESTED (no tests.json)"; exit 0; fi
+          pip install playwright==1.55.0
+          python -m playwright install --with-deps chromium
+          python tool/apk-tests/run.py "src/apps/$SLUG/www" test-report.json
+
+      - name: Upload test report (Autopilot isse padh kar fix karta hai)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: report-${{ inputs.jobId }}
+          path: test-report.json
+          if-no-files-found: ignore
+
       - name: Create Capacitor Android project
         env:
           SLUG: ${{ inputs.slug }}

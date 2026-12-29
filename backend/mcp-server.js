@@ -29,9 +29,13 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true, openWorldHint: false } },
   { name: 'phone_locations', description: "List the owner's own registered phones (the ones they connected in Aureon Sentinel's Phone location screen) with each phone's last known GPS location, battery level, and how long ago it last checked in. Read-only. Only ever the owner's own devices, never a third party's.",
     inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true, openWorldHint: false } },
+  { name: 'trade_lab_stats', description: 'Paper-trading (fake money) scorecard per market: equity, win rate, expectancy, profit factor, drawdown. Owner only, read-only.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true, openWorldHint: false } },
+  { name: 'ava_mind_state', description: "Ava's self-model numbers and last self-note (not a consciousness claim). Owner only, read-only.",
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true, openWorldHint: false } },
 ];
 
-function createMcp({ express, verifyAuth, getDb, gmailCore, getTwin, phoneLoc, now }) {
+function createMcp({ express, verifyAuth, getDb, gmailCore, getTwin, phoneLoc, now, isOwnerUid }) {
   const clock = now || Date.now;
   const calls = new Map(); // uid -> [timestamps]
   const mcpDoc = (db, uid) => db.collection('users').doc(String(uid)).collection('integrations').doc('mcp');
@@ -116,6 +120,15 @@ function createMcp({ express, verifyAuth, getDb, gmailCore, getTwin, phoneLoc, n
               live: !!d.live, lost: !!d.lost
             }))
           });
+        }
+        case 'trade_lab_stats':
+        case 'ava_mind_state': {
+          // ye data poore server ka hai, isliye sirf owner
+          if (!isOwnerUid || !(await isOwnerUid(uid))) return toolErr('Ye sirf owner ke liye hai.');
+          const v = name === 'trade_lab_stats'
+            ? global.__tradeLabSummary && global.__tradeLabSummary()
+            : global.__avaMind && global.__avaMind.brainSummary();
+          return v ? text(v) : toolErr('Ye module abhi chalu nahi hai.');
         }
         default: return toolErr('Unknown tool: ' + cut(name, 40));
       }

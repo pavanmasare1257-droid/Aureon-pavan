@@ -271,7 +271,6 @@ public class LoveCameraActivity extends AppCompatActivity {
     // and every scan cycle (whether or not it finds anything new) is one
     // request. Widening this buys a lot more usable time before hitting
     // that daily cap. Still fast enough to feel responsive.
-    private static final long CAPTURE_INTERVAL_MS = 8000;
     private static final int FUZZY_MATCH_THRESHOLD = 6; // out of 64 dHash bits — "close enough to be the same view"
     private static final int MAX_CACHE_ENTRIES = 25;
     private static final int REQUEST_PERMISSIONS = 2001;
@@ -374,14 +373,47 @@ public class LoveCameraActivity extends AppCompatActivity {
     private String lastSpokenCheckin = "";
     private long lastCheckinSpokenAt = 0;
 
-    private final Runnable captureLoop = new Runnable() {
-        @Override public void run() {
-            if (!requestInFlight && !chatMode) {
+    // Smart observer: scans when the scene changes, not on a fixed timer.
+    private final ChangeDetector detector = new ChangeDetector();
+    private final SceneMemory memory = new SceneMemory();
+    private HudView hud;
+    private volatile long lastScanAt = 0;
+    private long lastSampleAt = 0, lastSpokenChangeAt = 0;
+    private volatile boolean paused = false, forceFresh = false;
+    private int speakLevel = 0; // 0 silent, 1 every 30s at most, 2 every 10s
+
+    private LiveTracker tracker;
+    private void analyze(@NonNull ImageProxy image) {
+        if (paused) { image.close(); return; }
+        sampleMotion(image);
+        tracker.process(image, hud, currentSelector == CameraSelector.DEFAULT_FRONT_CAMERA); // closes the frame
+    }
+
+    private void sampleMotion(ImageProxy image) {
+        try {
+            long now = System.currentTimeMillis();
+            if (paused || now - lastSampleAt < 300) return;
+            lastSampleAt = now;
+            ImageProxy.PlaneProxy y = image.getPlanes()[0];
+            ByteBuffer buf = y.getBuffer();
+            int[] grid = new int[24 * 24];
+            for (int gy = 0; gy < 24; gy++) for (int gx = 0; gx < 24; gx++) {
+                int at = (gy * image.getHeight() / 24) * y.getRowStride() + (gx * image.getWidth() / 24) * y.getPixelStride();
+                grid[gy * 24 + gx] = buf.get(at) & 0xFF;
+            }
+            boolean busy = requestInFlight || chatMode;
+            String why = busy ? null : detector.feed(grid, now, lastScanAt);
+            if (why != null) {
+                lastScanAt = now;
+                forceFresh = why.equals("change");
+                requestInFlight = true;
                 captureFrame();
             }
-            mainHandler.postDelayed(this, CAPTURE_INTERVAL_MS);
+            mainHandler.post(() -> hud.setState(!paused, requestInFlight, detector.moving));
+        } catch (Exception e) {
+            Log.w(TAG, "Motion sample failed", e);
         }
-    };
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -402,6 +434,32 @@ public class LoveCameraActivity extends AppCompatActivity {
         MaxHeightScrollView scroll = findViewById(R.id.love_camera_scroll);
         scroll.setMaxHeightPx((int) (240 * getResources().getDisplayMetrics().density));
         chatInput = findViewById(R.id.love_camera_input);
+        hud = findViewById(R.id.love_camera_hud);
+        tracker = new LiveTracker();
+        questionText.setOnClickListener(v -> answerText.setText(memory.timeline()));
+        Button speakButton = findViewById(R.id.love_camera_observe);
+        speakButton.setOnClickListener(v -> {
+            speakLevel = (speakLevel + 1) % 3;
+            speakButton.setText(new String[]{"Quiet", "Speak", "Chatty"}[speakLevel]);
+        });
+        Button pauseButton = findViewById(R.id.love_camera_pause);
+        pauseButton.setOnClickListener(v -> {
+            paused = !paused;
+            pauseButton.setText(paused ? "Start" : "Pause");
+            if (paused) {
+                if (cameraProvider != null) cameraProvider.unbindAll();
+                imageCapture = null;
+                requestInFlight = false;
+            } else { detector.reset(); bindCameraUseCases(); }
+            hud.setState(!paused, false, false);
+        });
+        findViewById(R.id.love_camera_clear).setOnClickListener(v -> {
+            memory.clear();
+            synchronized (this) { answerCache.clear(); }
+            synchronized (chatHistory) { chatHistory.clear(); }
+            hud.setBoxes(new ArrayList<>(), 3, 4, false);
+            answerText.setText("Visual memory cleared.");
+        });
         findViewById(R.id.love_camera_send).setOnClickListener(v -> sendChatMessage());
         findViewById(R.id.love_camera_scan_btn).setOnClickListener(v -> resumeScanning());
         chatInput.setOnEditorActionListener((v, actionId, event) -> {
@@ -462,7 +520,6 @@ public class LoveCameraActivity extends AppCompatActivity {
             try {
                 cameraProvider = cameraProviderFuture.get();
                 bindCameraUseCases();
-                mainHandler.postDelayed(captureLoop, CAPTURE_INTERVAL_MS);
             } catch (ExecutionException | InterruptedException e) {
                 Log.e(TAG, "Camera init failed", e);
                 answerText.setText("Couldn't start the camera.");
@@ -471,7 +528,7 @@ public class LoveCameraActivity extends AppCompatActivity {
     }
 
     private void bindCameraUseCases() {
-        if (cameraProvider == null) return;
+        if (cameraProvider == null || paused) return;
         Preview preview = new Preview.Builder().build();
         preview.setSurfaceProvider(previewView.getSurfaceProvider());
 
@@ -479,8 +536,14 @@ public class LoveCameraActivity extends AppCompatActivity {
                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                 .build();
 
+        androidx.camera.core.ImageAnalysis analysis = new androidx.camera.core.ImageAnalysis.Builder()
+                .setBackpressureStrategy(androidx.camera.core.ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .build();
+        analysis.setAnalyzer(cameraExecutor, this::analyze);
+
         cameraProvider.unbindAll();
-        Camera camera = cameraProvider.bindToLifecycle(this, currentSelector, preview, imageCapture);
+        detector.reset();
+        cameraProvider.bindToLifecycle(this, currentSelector, preview, imageCapture, analysis);
     }
 
     // Switches between back and front (selfie) camera. Front camera matters
@@ -513,17 +576,19 @@ public class LoveCameraActivity extends AppCompatActivity {
     }
 
     private void captureFrame() {
-        if (imageCapture == null) return;
+        if (imageCapture == null) { requestInFlight = false; return; }
         imageCapture.takePicture(cameraExecutor, new ImageCapture.OnImageCapturedCallback() {
             @Override
             public void onCaptureSuccess(@NonNull ImageProxy image) {
-                byte[] jpegBytes = imageProxyToJpegBytes(image);
+                byte[] jpegBytes = downscaleUpright(imageProxyToJpegBytes(image), image.getImageInfo().getRotationDegrees());
                 image.close();
                 if (jpegBytes != null) processFrame(jpegBytes);
+                else requestInFlight = false;
             }
 
             @Override
             public void onError(@NonNull ImageCaptureException exception) {
+                requestInFlight = false;
                 Log.w(TAG, "Frame capture failed", exception);
             }
         });
@@ -547,17 +612,19 @@ public class LoveCameraActivity extends AppCompatActivity {
         Bitmap bitmap = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.length);
         if (bitmap == null) return;
         long hash = computeDHash(bitmap);
+        final int fw = bitmap.getWidth(), fh = bitmap.getHeight();
         bitmap.recycle();
 
-        String cached = findCachedAnswer(hash);
+        String cached = forceFresh ? null : findCachedAnswer(hash);
         if (cached != null) {
+            requestInFlight = false;
             applyResult(cached);
             return;
         }
 
         requestInFlight = true;
         mainHandler.post(() -> loadingSpinner.setVisibility(View.VISIBLE));
-        fetchAnswerForImage(jpegBytes, hash);
+        fetchAnswerForImage(jpegBytes, hash, fw, fh);
     }
 
     // Difference hash: cheap, rotation-sensitive but good enough to tell
@@ -604,7 +671,7 @@ public class LoveCameraActivity extends AppCompatActivity {
         answerCache.put(hash, rawJson);
     }
 
-    private void fetchAnswerForImage(byte[] jpegBytes, long hash) {
+    private void fetchAnswerForImage(byte[] jpegBytes, long hash, int fw, int fh) {
         new Thread(() -> {
             String rawReply;
             try {
@@ -616,6 +683,10 @@ public class LoveCameraActivity extends AppCompatActivity {
             }
 
             requestInFlight = false;
+            if (paused || isDestroyed()) return;
+            int from = rawReply.indexOf('{'), to = rawReply.lastIndexOf('}');
+            if (from >= 0 && to > from) rawReply = rawReply.substring(from, to + 1);
+            observe(rawReply, fw, fh);
 
             String question = "", answer = "", mood = "", checkin = "", greeting = "", activity = "";
             try {
@@ -640,9 +711,43 @@ public class LoveCameraActivity extends AppCompatActivity {
                 return;
             }
 
-            cacheAnswer(hash, rawReply);
+            if (!isErrorReply) cacheAnswer(hash, rawReply);
             applyResult(rawReply);
         }).start();
+    }
+
+    // Draws boxes, updates visual memory and announces changes.
+    private void observe(String raw, int fw, int fh) {
+        try {
+            JSONArray objects = new JSONObject(raw).optJSONArray("objects");
+            if (objects == null) return;
+            List<HudView.Box> boxes = new ArrayList<>();
+            List<String> names = new ArrayList<>();
+            for (int i = 0; i < objects.length() && i < 10; i++) {
+                JSONObject o = objects.optJSONObject(i);
+                if (o == null) continue;
+                String name = o.optString("name", "");
+                names.add(name);
+                JSONArray b = o.optJSONArray("box");
+                if (b == null || b.length() != 4) continue;
+                String sure = o.optString("sure", "");
+                boxes.add(new HudView.Box(sure.isEmpty() ? name : name + " (" + sure + ")",
+                        (float) b.optDouble(0) / 1000f, (float) b.optDouble(1) / 1000f,
+                        (float) b.optDouble(2) / 1000f, (float) b.optDouble(3) / 1000f));
+            }
+            String change = memory.update(names, System.currentTimeMillis());
+            boolean front = currentSelector == CameraSelector.DEFAULT_FRONT_CAMERA;
+            mainHandler.post(() -> {
+                hud.setBoxes(boxes, fw, fh, front);
+                if (change.isEmpty() || chatMode) return;
+                answerText.setText(change);
+                long now = System.currentTimeMillis();
+                long gap = speakLevel == 2 ? 10000 : 30000;
+                if (speakLevel > 0 && now - lastSpokenChangeAt > gap) { lastSpokenChangeAt = now; speak(change); }
+            });
+        } catch (Exception e) {
+            Log.w(TAG, "No object data in reply", e);
+        }
     }
 
     // Throws on any failure (network error, non-2xx response, empty reply) so
@@ -657,7 +762,13 @@ public class LoveCameraActivity extends AppCompatActivity {
                 .put("mimeType", "image/jpeg")
                 .put("data", base64Image));
 
-        String prompt = VISION_PROMPT_BASE;
+        String prompt = VISION_PROMPT_BASE
+                + " Also add \"objects\": up to 10 clearly visible people, animals, vehicles and things, including small ones, "
+                + "each as {\"name\": short name with key colour, \"box\": [ymin,xmin,ymax,xmax] on a 0-1000 scale, \"sure\": \"high\", \"medium\" or \"low\"}. "
+                + "In \"activity\" describe visible posture, gestures and the situation; never guess intentions or identity. "
+                + "Also add to each name a rough distance: near or far. Mention indoor or outdoor, day or night, visible weather, "
+                + "traffic and obstacles in activity, but keep object names stable. If unsure, say so instead of guessing. "
+                + "Reuse these earlier names for the same things: " + memory.names();
         JSONArray parts = new JSONArray();
         if (ownerPhotoBase64 != null) {
             JSONObject referencePart = new JSONObject().put("inlineData", new JSONObject()
@@ -714,7 +825,13 @@ public class LoveCameraActivity extends AppCompatActivity {
     private String callGroqVisionWithKey(byte[] jpegBytes, String apiKey) throws Exception {
         String base64Image = Base64.encodeToString(jpegBytes, Base64.NO_WRAP);
 
-        String prompt = VISION_PROMPT_BASE;
+        String prompt = VISION_PROMPT_BASE
+                + " Also add \"objects\": up to 10 clearly visible people, animals, vehicles and things, including small ones, "
+                + "each as {\"name\": short name with key colour, \"box\": [ymin,xmin,ymax,xmax] on a 0-1000 scale, \"sure\": \"high\", \"medium\" or \"low\"}. "
+                + "In \"activity\" describe visible posture, gestures and the situation; never guess intentions or identity. "
+                + "Also add to each name a rough distance: near or far. Mention indoor or outdoor, day or night, visible weather, "
+                + "traffic and obstacles in activity, but keep object names stable. If unsure, say so instead of guessing. "
+                + "Reuse these earlier names for the same things: " + memory.names();
         JSONArray content = new JSONArray();
         if (ownerPhotoBase64 != null) {
             content.put(new JSONObject().put("type", "image_url").put("image_url",
@@ -871,7 +988,7 @@ public class LoveCameraActivity extends AppCompatActivity {
             String reply = null;
             String chatErrMsg = null;
             try {
-                reply = raceChat(text, imageJpeg, history);
+                reply = raceChat(text + "\n\n[Camera session notes, use only if relevant. " + memory.summary() + "]", imageJpeg, history);
             } catch (Exception err) {
                 chatErrMsg = err.getMessage() != null ? err.getMessage() : err.getClass().getSimpleName();
                 Log.e(TAG, "All chat keys failed", err);
@@ -1079,11 +1196,28 @@ public class LoveCameraActivity extends AppCompatActivity {
         return t.trim();
     }
 
+    // Nothing runs in the background: the mic stops when the screen is left.
+    @Override
+    protected void onStop() {
+        super.onStop();
+        if (speechRecognizer != null) speechRecognizer.cancel();
+        voiceListeningActive = false;
+        if (textToSpeech != null) textToSpeech.stop();
+        mainHandler.removeCallbacksAndMessages(null);
+        requestInFlight = false;
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (cameraProvider != null) startVoiceListening();
+    }
+
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        mainHandler.removeCallbacks(captureLoop);
         cameraExecutor.shutdown();
+        if (tracker != null) tracker.close();
         voiceListeningActive = false;
         if (speechRecognizer != null) {
             speechRecognizer.destroy();
@@ -1136,6 +1270,7 @@ public class LoveCameraActivity extends AppCompatActivity {
 
     private void startVoiceListening() {
         if (isFinishing() || isDestroyed()) return;
+        if (!getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) return;
         if (voiceManuallyOff) return; // user muted Aureon with the mic button
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return;
         if (voiceListeningActive) return;

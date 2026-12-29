@@ -22,6 +22,8 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const tradeStats = require('./trade-stats');
+const { FEE_PCT } = require('./auto-trader');
 
 const MARKETS = ['nse', 'crypto', 'forex'];
 const HISTORY_MAX = 60;
@@ -94,7 +96,7 @@ module.exports = function createTradeLab({ auth, DATA_DIR, store, logEvent, call
     list.push({ id: nid(), ts: Date.now(), action, symbol, side, qty, price });
     if (list.length > MIRROR_EVENTS_MAX) list.shift();
   }
-  let saving = false, lastSave = 0;
+  let saving = false, lastSave = 0, pendingSave = null;
   const ready = (async () => {
     try {
       await store.whenFirestore(20000);
@@ -107,10 +109,15 @@ module.exports = function createTradeLab({ auth, DATA_DIR, store, logEvent, call
       }
     } catch (e) { console.error('[trade-lab] load failed:', e.message); }
     startPriceWatcher();
+    startAnalyst();
   })();
   function save(force) {
     const t = Date.now();
-    if (!force && (saving || t - lastSave < 15000)) return;
+    if (!force && (saving || t - lastSave < 15000)) {
+      // throttle ho to save ko drop mat karo, thodi der baad karo
+      if (!pendingSave) pendingSave = setTimeout(() => { pendingSave = null; save(); }, 16000);
+      return;
+    }
     lastSave = t; saving = true;
     Promise.resolve(store.save('trade_lab', state, FILE))
       .catch((e) => console.error('[trade-lab] save failed:', e.message))
@@ -137,7 +144,9 @@ module.exports = function createTradeLab({ auth, DATA_DIR, store, logEvent, call
   }
   function closePosition(m, idx, exitPrice, now, reason, marketKey) {
     const p = m.openPositions[idx];
-    const pnl = (p.side === 'buy' ? (exitPrice - p.entry) : (p.entry - exitPrice)) * p.qty;
+    const gross = (p.side === 'buy' ? (exitPrice - p.entry) : (p.entry - exitPrice)) * p.qty;
+    const fees = (p.entry + exitPrice) * p.qty * (FEE_PCT / 100); // backtest jaisa hi fee, warna paper result jhootha-achha dikhta hai
+    const pnl = gross - fees;
     m.equity += pnl; m.balance = m.equity;
     m.openPositions.splice(idx, 1);
     m.closedTrades.unshift({
@@ -164,7 +173,7 @@ module.exports = function createTradeLab({ auth, DATA_DIR, store, logEvent, call
   async function fetchPrice(market, symbol) {
     if (market !== 'crypto') return null;
     try {
-      const r = await fetch(`https://api.binance.com/api/v3/ticker/price?symbol=${encodeURIComponent(symbol)}`);
+      const r = await fetch(`https://data-api.binance.vision/api/v3/ticker/price?symbol=${encodeURIComponent(symbol)}`);
       if (!r.ok) return null;
       const d = await r.json();
       const p = Number(d && d.price);
@@ -185,6 +194,21 @@ module.exports = function createTradeLab({ auth, DATA_DIR, store, logEvent, call
       }
     }
   }
+  // Ava ka analyst: har 30 min regime + strategy vote (koi LLM kharcha nahi, koi order nahi)
+  const analysis = {};
+  async function analyseAll() {
+    for (const market of MARKETS) {
+      const q = await runQuantAnalysis(market);
+      if (q) analysis[market] = { symbol: BACKTEST_SYMBOL[market], regime: q.regime.regime, action: q.decision.action, confidence: q.decision.confidence, at: Date.now() };
+    }
+  }
+  function startAnalyst() {
+    global.__tradeAnalysis = () => analysis;
+    const tick = () => analyseAll().catch((e) => console.error('[trade-lab] analysis failed:', e.message));
+    setTimeout(tick, 20000).unref();
+    setInterval(tick, 30 * 60 * 1000).unref();
+  }
+
   let priceWatcherTimer = null;
   function startPriceWatcher() {
     if (priceWatcherTimer) clearInterval(priceWatcherTimer);
@@ -195,24 +219,14 @@ module.exports = function createTradeLab({ auth, DATA_DIR, store, logEvent, call
   }
 
   // ---- Ava's learning loop (Gemini first, Groq fallback via callLLM) -----
+  // llm-text: saari Gemini + Groq keys aur chalu models khud rotate karta hai
   async function askGemini(prompt) {
-    const keys = require('./keys');
-    const list = keys.geminiKeys();
-    if (!list.length) return callLLM ? callLLM(prompt) : null;
     try {
-      return await keys.tryKeys('trade-lab-gemini', list, async (key) => {
-        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${key}`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0.3 } }),
-        });
-        const d = await r.json();
-        if (!r.ok) { const e = new Error((d && d.error && d.error.message) || ('HTTP ' + r.status)); e.status = r.status; throw e; }
-        const txt = (d && d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts || []).map((p) => p.text).join('');
-        const raw = String(txt || '').trim().replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```\s*$/i, '');
-        try { return JSON.parse(raw); } catch (e) { const m = raw.match(/\{[\s\S]*\}/); if (m) { try { return JSON.parse(m[0]); } catch (e2) { /* fall through */ } } return null; }
-      });
+      const raw = String(await require('./llm-text').text(prompt, { maxTokens: 2000 }) || '');
+      const m = raw.match(/\{[\s\S]*\}/);
+      return m ? JSON.parse(m[0]) : null;
     } catch (e) {
-      console.warn('[trade-lab] Gemini failed, trying Groq fallback:', e.message);
+      console.warn('[trade-lab] AI failed:', e.message);
       return callLLM ? callLLM(prompt) : null;
     }
   }
@@ -222,21 +236,8 @@ module.exports = function createTradeLab({ auth, DATA_DIR, store, logEvent, call
   // their actual opinions are stored with the proposal so the owner can read the reasoning,
   // not just the conclusion.
   async function askGeminiText(prompt) {
-    const keys = require('./keys');
-    const list = keys.geminiKeys();
-    if (!list.length) return null;
-    try {
-      return await keys.tryKeys('trade-lab-gemini-text', list, async (key) => {
-        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${key}`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0.6 } }),
-        });
-        const d = await r.json();
-        if (!r.ok) { const e = new Error((d && d.error && d.error.message) || ('HTTP ' + r.status)); e.status = r.status; throw e; }
-        const txt = (d && d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts || []).map((p) => p.text).join('');
-        return String(txt || '').trim().slice(0, 500);
-      });
-    } catch (e) { console.warn('[trade-lab] council persona call failed:', e.message); return null; }
+    try { return String(await require('./llm-text').text(prompt, { maxTokens: 500 }) || '').trim().slice(0, 500) || null; }
+    catch (e) { console.warn('[trade-lab] council persona call failed:', e.message); return null; }
   }
   const COUNCIL_PERSONAS = [
     { name: 'Risk Guardian', brief: 'Tum hamesha sabse pehle ye dekhti ho ki is idea me kya galat ho sakta hai — drawdown, whipsaw, overconfidence. Cautious aur seedhi baat karti ho.' },
@@ -317,7 +318,7 @@ Risk management hamesha strategy se alag rakha jaata hai (position sizing, stop-
   }
   async function fetchOHLCV(market, symbol, tf) {
     if (market === 'crypto') {
-      const r = await fetch(`https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(symbol)}&interval=${tf}&limit=300`);
+      const r = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${encodeURIComponent(symbol)}&interval=${tf}&limit=300`);
       if (!r.ok) throw new Error('Binance HTTP ' + r.status);
       return (await r.json()).map((k) => ({ t: k[0], o: Number(k[1]), h: Number(k[2]), l: Number(k[3]), c: Number(k[4]), v: Number(k[5]) }));
     }
@@ -621,6 +622,30 @@ Sirf JSON return karo, kuch aur text nahi:
     res.json({ ok: true });
   });
 
+  const summary = () => Object.fromEntries(MARKETS.map((mk) => {
+    const m = state.markets[mk];
+    const all = m.closedTrades;
+    const start = m.equity - all.reduce((s, t) => s + t.pnl, 0);
+    return [mk, { paperMoney: true, equity: Math.round(m.equity * 100) / 100, openPositions: m.openPositions.length, autoTrade: m.autoTrade, ...tradeStats.stats(all, start) }];
+  }));
+  global.__tradeLabSummary = summary; // MCP connector ke liye, read-only
+
+  router.get('/stats', (req, res) => {
+    if (!auth.stepUp(req, res)) return;
+    res.json({ ok: true, markets: summary() });
+  });
+
+  router.get('/validate/:market', async (req, res) => {
+    if (!auth.stepUp(req, res)) return;
+    const market = String(req.params.market);
+    if (!MARKETS.includes(market)) return res.status(404).json({ ok: false, error: 'unknown market' });
+    try {
+      const list = await require('./auto-trader').candles(market, BACKTEST_SYMBOL[market], '1h');
+      const m = state.markets[market];
+      res.json(tradeStats.walkForward(list, m.slPct, m.tpPct));
+    } catch (e) { res.status(502).json({ ok: false, error: 'market data fetch nahi ho paya' }); }
+  });
+
   router.get('/backtest/:market', async (req, res) => {
     if (!auth.stepUp(req, res)) return;
     const market = String(req.params.market);
@@ -723,6 +748,7 @@ code{background:rgba(10,12,34,.8);padding:1px 5px;border-radius:5px;font-size:11
 #msg{min-height:18px;font-size:12.5px}
 </style></head><body>
 <a href="/api/sentinel/dashboard" style="color:var(--ac);text-decoration:none;font-size:14px">← Sentinel Dashboard</a>
+<a href="/api/sentinel/dashboard" onclick="if(history.length>1){history.back();return false}" aria-label="Back" style="position:fixed;left:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));z-index:2147483000;padding:10px 16px;border-radius:99px;background:#1c2050;color:#fff;border:1px solid #6a5cff;font:600 14px system-ui,sans-serif;text-decoration:none">&#8592; Back</a>
 <h1>📈 Trading Lab</h1>
 <p class="sub">Paper-trading hi hai — koi real broker connect nahi, koi asli paisa nahi. Ava sirf TradingView ke signals risk-managed tareeke se execute karti hai aur apne results se seekhti hai.</p>
 
@@ -880,7 +906,7 @@ async function load(){
   }catch(e){ console.error(e); }
 }
 load();
-</script></body></html>`;
+</script><script src="/api/ava/widget.js" defer></script></body></html>`;
 
   return { router, page: PAGE, ready };
 };

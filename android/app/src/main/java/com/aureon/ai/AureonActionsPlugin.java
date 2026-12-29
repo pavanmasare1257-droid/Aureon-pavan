@@ -392,6 +392,92 @@ public class AureonActionsPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void gameStart(PluginCall call) {
+        String pkg = call.getString("pkg");
+        com.getcapacitor.JSArray steps = call.getArray("steps");
+        if (pkg == null || steps == null) { call.reject("pkg and steps are required"); return; }
+        if (!AureonAccessibilityService.isEnabled()) { call.reject("accessibility_off"); return; }
+        if (!AureonGameMacro.start(getContext(), pkg, steps, call.getInt("loops", 1))) { call.reject("not_started"); return; }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void gameStop(PluginCall call) {
+        AureonGameMacro.stop();
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void chatAssistStart(PluginCall call) {
+        String url = call.getString("backendUrl");
+        String key = call.getString("key");
+        if (url == null || key == null) { call.reject("backendUrl and key are required"); return; }
+        if (!AureonAccessibilityService.isEnabled()) { call.reject("accessibility_off"); return; }
+        AureonChatAssist.enable(getContext(), url.replaceAll("/+$", ""), key);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void chatAssistStop(PluginCall call) {
+        AureonChatAssist.disable(getContext());
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void setReminder(PluginCall call) {
+        String text = call.getString("text");
+        String at = call.getString("at");
+        if (text == null || at == null) { call.reject("text and at are required"); return; }
+        try {
+            java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm", Locale.US);
+            f.setLenient(false);
+            long when = f.parse(at).getTime();
+            boolean daily = "daily".equals(call.getString("repeat"));
+            while (daily && when <= System.currentTimeMillis()) when += 86400000L;
+            if (when <= System.currentTimeMillis()) { call.reject("Ye time nikal chuka hai"); return; }
+            JSObject ret = new JSObject();
+            ret.put("id", AureonReminder.add(getContext(), when, text, daily));
+            ret.put("at", at);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("Reminder nahi laga: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void listReminders(PluginCall call) {
+        java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("dd MMM HH:mm", Locale.US);
+        StringBuilder out = new StringBuilder();
+        for (org.json.JSONObject r : AureonReminder.list(getContext())) {
+            out.append("id ").append(r.optInt("id")).append(": ").append(f.format(new java.util.Date(r.optLong("at"))))
+               .append(r.optBoolean("daily") ? " (roz) " : " ").append(r.optString("text")).append("; ");
+        }
+        JSObject ret = new JSObject();
+        ret.put("reminders", out.length() == 0 ? "Koi time wala reminder nahi" : out.toString());
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void cancelReminder(PluginCall call) {
+        Integer id = call.getInt("id");
+        if (id == null) { call.reject("id is required"); return; }
+        AureonReminder.cancel(getContext(), id);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void openGameBot(PluginCall call) {
+        getContext().startActivity(new Intent(getContext(), GameBotActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void setGameBotAuto(PluginCall call) {
+        GameTeacher.setAuto(getContext(), Boolean.TRUE.equals(call.getBoolean("on", false)));
+        call.resolve();
+    }
+
+    @PluginMethod
     public void agentStop(PluginCall call) {
         AureonAppAgent.stop();
         call.resolve();

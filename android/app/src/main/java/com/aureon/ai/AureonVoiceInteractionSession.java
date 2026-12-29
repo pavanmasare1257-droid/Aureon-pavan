@@ -329,6 +329,7 @@ public class AureonVoiceInteractionSession extends VoiceInteractionSession {
     }
 
     private void speak(String text) {
+        AureonJarvisOrbView.state = 2;
         if (text == null || text.isEmpty()) return;
         if (!ttsReady || textToSpeech == null) {
             pendingSpeech = text;
@@ -359,6 +360,7 @@ public class AureonVoiceInteractionSession extends VoiceInteractionSession {
         speechRecognizer.setRecognitionListener(new RecognitionListener() {
             @Override
             public void onReadyForSpeech(Bundle params) {
+                AureonJarvisOrbView.state = 0;
                 setStatus("Listening…");
             }
 
@@ -366,7 +368,7 @@ public class AureonVoiceInteractionSession extends VoiceInteractionSession {
             public void onBeginningOfSpeech() {}
 
             @Override
-            public void onRmsChanged(float rmsdB) {}
+            public void onRmsChanged(float rmsdB) { AureonJarvisOrbView.level = Math.max(0f, Math.min(1f, (rmsdB + 2f) / 12f)); }
 
             @Override
             public void onBufferReceived(byte[] buffer) {}
@@ -458,6 +460,7 @@ public class AureonVoiceInteractionSession extends VoiceInteractionSession {
     // was heard, with zero network involved. Anything else still needs
     // internet, same as before.
     private void handleHeardText(String heard) {
+        AureonJarvisOrbView.state = 1;
         String lower = heard == null ? "" : heard.trim().toLowerCase(Locale.ROOT);
         lastHeardText = heard;
         AureonProactiveScheduler.markInteraction(getContext()); // resets the "been quiet" clock

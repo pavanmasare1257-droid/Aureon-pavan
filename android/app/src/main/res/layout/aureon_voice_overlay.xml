@@ -17,8 +17,14 @@
          truly centered on screen and a bit smaller than before. -->
     <TextureView
         android:id="@+id/aureon_orb_texture"
+        android:visibility="gone"
         android:layout_width="180dp"
         android:layout_height="180dp"
+        android:layout_gravity="center" />
+
+    <com.aureon.ai.AureonJarvisOrbView
+        android:layout_width="240dp"
+        android:layout_height="240dp"
         android:layout_gravity="center" />
 
     <!-- Text sits below the orb, near the bottom. -->

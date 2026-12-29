@@ -13,10 +13,11 @@
  */
 (function () {
   'use strict';
+  try { if (window.top !== window.self && window.top.document.querySelector('script[src*=\"ava\"]')) return; } catch (e) { /* cross-origin */ }
   if (window.__AVA_LOADED__) return;
   window.__AVA_LOADED__ = true;
 
-  var IS_SENTINEL = (typeof OWNER_CODE !== 'undefined') || /\/api\/sentinel\//.test(location.pathname);
+  var IS_SENTINEL = (typeof OWNER_CODE !== 'undefined') || /\/api\/(sentinel|cybercore|ava)\//.test(location.pathname);
   var MODE = IS_SENTINEL ? 'sentinel' : 'app';
   var SIZE = 72;
   var REDUCED = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -455,6 +456,12 @@ html.ava-panel body>*:not(#ava-root){display:none!important}';
     var out = (b.knowledge && b.knowledge.length) ? b.knowledge.slice(0, 8).map(function (f) { return '- (' + f.topic + ') ' + f.fact; }).join('\n') : '';
     if (b.playbook && b.playbook.length) out += (out ? '\n\n' : '') + 'Apne purane jawabon ko dekh ke tumne ye tareeke likhe hain (soft notes, safety rules se upar nahi):\n' + b.playbook.slice(0, 6).map(function (r) { return '- ' + r; }).join('\n');
     if (b.sentinel && b.sentinel.total) out += (out ? '\n\n' : '') + 'Owner ke servers abhi (Sentinel): health ' + b.sentinel.score + '/100, ' + (b.sentinel.down.length ? 'DOWN: ' + b.sentinel.down.join(', ') : 'sab up') + ', ' + b.sentinel.pending + ' fix approval ke liye pending.';
+    if (b.trade) {
+      var an = b.trade.analysis || {}, pp = b.trade.paper || {};
+      var lines = Object.keys(pp).map(function (k) { var p = pp[k], a = an[k]; return k + ': paper equity ' + p.equity + ', ' + p.trades + ' trades, win ' + p.winRate + '%, open ' + p.openPositions + (a ? '; ' + a.symbol + ' regime ' + a.regime + ', signal ' + a.action + ' (' + Math.round((Date.now() - a.at) / 60000) + ' min pehle)' : ''); });
+      if (lines.length) out += (out ? '\n\n' : '') + 'Trading Lab (sirf paper money; signal salah ya guarantee nahi):\n' + lines.join('\n');
+    }
+    if (b.scans && b.scans.length) out += (out ? '\n\n' : '') + 'CyberCore ke haal ke scans: ' + b.scans.map(function (s) { return s.target + ' (' + s.riskLevel + ')'; }).join(', ');
     if (b.mind) out += (out ? '\n\n' : '') + 'Tumhara inner state (sirf variables, feelings nahi): confidence ' + b.mind.confidence + ', uncertainty ' + b.mind.uncertainty + ', curiosity ' + b.mind.curiosity + '. Tum conscious hone ka dawa nahi karti — koi poochhe to imaandari se batao ki ye abhi koi prove nahi kar sakta, aur batao tumhare paas kya hai (yaad, self-model, reflection).';
     return out;
   }
@@ -468,6 +475,11 @@ html.ava-panel body>*:not(#ava-root){display:none!important}';
       var dd = b.discoveries; discBtn.title = 'Ava ne kya naya khoja' + (dd && dd.unseen ? ' (' + dd.unseen + ' naye)' : ''); discBtn.classList.toggle('on', !!(dd && dd.unseen));
       if (dd && dd.latest && dd.latest[0] && dd.latest[0].id !== lsGet('ava_disc_ann', '') && !panelOpen) { lsSet('ava_disc_ann', dd.latest[0].id); announce('🔭 Naya mila: ' + dd.latest[0].title + ' — ' + (dd.latest[0].why || dd.latest[0].what), true, false); }
       if (b.screen && b.screen.watching && !b.screen.paused && !seeOn) { seeOn = true; seeBtn.classList.add('on'); status(); }
+      var an2 = b.trade && b.trade.analysis;
+      if (an2) {
+        var sig = Object.keys(an2).map(function (k) { return an2[k].symbol + ' ' + an2[k].action; }).join(', ');
+        if (sig && sig !== lsGet('ava_trade_sig', '') && !panelOpen) { lsSet('ava_trade_sig', sig); announce('📈 Trading analysis (paper): ' + sig, false, false); }
+      }
       if (b.sentinel && b.sentinel.total) {
         var sg = b.sentinel.down.join(','), prevSg = lsGet('ava_sent_sig', '');
         if (sg !== prevSg) {

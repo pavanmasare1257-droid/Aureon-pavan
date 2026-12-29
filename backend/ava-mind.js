@@ -269,6 +269,51 @@ module.exports = function createMind({ router, auth, callGemini, helpers, kv, re
     return { experiment: result, say };
   }
 
+  // ---------------- calibration: pehle andaaza, baad me sach (Brier score) ----------------
+  function predict(claim, probability) {
+    const c = redact(String(claim || '')).trim().slice(0, 240), p = Number(probability);
+    if (!c || !(p >= 0 && p <= 1)) throw new Error('claim aur probability (0 se 1) chahiye');
+    const e = addMemory('prediction', c, { p, outcome: null });
+    if (!e) throw new Error('ye prediction abhi abhi darj hui hai');
+    return { id: e.id, claim: c, probability: p, say: `Andaaza darj: ${Math.round(p * 100)}% — "${c}"` };
+  }
+  function calibration() {
+    const done = memory.filter((m) => m.kind === 'prediction' && m.meta && typeof m.meta.outcome === 'boolean');
+    if (!done.length) return { resolved: 0, brier: null, accuracy: null };
+    const brier = done.reduce((s, m) => s + (m.meta.p - (m.meta.outcome ? 1 : 0)) ** 2, 0) / done.length;
+    const hit = done.filter((m) => (m.meta.p >= 0.5) === m.meta.outcome).length / done.length;
+    return { resolved: done.length, brier: r2(brier), accuracy: r2(hit) };
+  }
+  function resolve(id, outcome) {
+    const m = memory.find((x) => x.id === id && x.kind === 'prediction');
+    if (!m || typeof outcome !== 'boolean') throw new Error('sahi id aur outcome (true/false) chahiye');
+    if (typeof m.meta.outcome === 'boolean') throw new Error('ye pehle hi resolve ho chuki');
+    m.meta.outcome = outcome;
+    const c = calibration(); // confidence ab naapi hui accuracy ki taraf khisakta hai
+    state.confidence = clamp(state.confidence + (c.accuracy - state.confidence) * 0.3 * Math.min(1, c.resolved / 10), 0.05, 0.95);
+    state.uncertainty = clamp(1 - state.confidence, 0.05, 0.95);
+    schedulePersist();
+    return { ...c, say: `Note kiya. ${c.resolved} andaazon par sahi: ${Math.round(c.accuracy * 100)}%, Brier ${c.brier} (0 sabse achha).` };
+  }
+
+  // ---------------- contradiction: milti-julti baat, ek me "nahi" (andaaza, pakka nahi) ----------------
+  const NEG_RE = /\b(nahi|nahin|mat|never|not|no|don't|band)\b/i;
+  const bare = (t) => new Set(tokensOf(t).filter((w) => !NEG_RE.test(w)));
+  function contradictions(limit = 5) {
+    const pool = memory.filter((m) => ['observation', 'environment_observation', 'goal'].includes(m.kind)).slice(-200);
+    const out = [];
+    for (let i = pool.length - 1; i > 0 && out.length < limit; i--) {
+      for (let j = i - 1; j >= 0 && out.length < limit; j--) {
+        const a = pool[i], b = pool[j];
+        if (NEG_RE.test(a.text) === NEG_RE.test(b.text)) continue;
+        const x = bare(a.text), y = bare(b.text);
+        const common = [...x].filter((w) => y.has(w)).length;
+        if (common >= 2 && common / Math.min(x.size, y.size) >= 0.6) out.push({ newer: a.text, older: b.text });
+      }
+    }
+    return out;
+  }
+
   // ---------------- planning (a draft; executes nothing) ----------------
   async function createPlan(goal) {
     const g = String(goal || '').trim().slice(0, 400); if (!g) throw new Error('goal chahiye');
@@ -351,6 +396,11 @@ module.exports = function createMind({ router, auth, callGemini, helpers, kv, re
   router.get('/mind/curiosity', gate, auth, ownerOnly, wrap(async () => { const q = await curiosityQuestion(); return { question: q, say: '🤔 ' + q }; }));
   router.post('/mind/observe', gate, auth, ownerOnly, wrap((req) => { const b = req.body || {}; return observe(b.content, b.source, b.consent); }));
 
+  router.post('/mind/predict', gate, auth, ownerOnly, wrap((req) => predict((req.body || {}).claim, (req.body || {}).probability)));
+  router.post('/mind/resolve', gate, auth, ownerOnly, wrap((req) => resolve((req.body || {}).id, (req.body || {}).outcome)));
+  router.get('/mind/calibration', gate, auth, ownerOnly, (req, res) => res.json(calibration()));
+  router.get('/mind/contradictions', gate, auth, ownerOnly, (req, res) => res.json({ items: contradictions(), note: 'Ye shabdon par andaaza hai, khud check karo.' }));
+
   // ---------------- boot ----------------
   async function start() {
     if (off('AVA_MIND')) { console.log('[ava] mind is off (AVA_MIND=off).'); return; }
@@ -362,5 +412,5 @@ module.exports = function createMind({ router, auth, callGemini, helpers, kv, re
     console.log(`[ava] mind ready — ${memory.length} memories · confidence ${r2(state.confidence)} · (self-model, not a consciousness claim)`);
   }
 
-  return { start, logTurn, promptBlock, brainSummary, _t: { addMemory, semanticSearch, reflectOnce, consciousnessExperiment, recordFeedback, recordEvaluation, createPlan, observe, curiosityQuestion, selfReport, getState: () => state, getMemory: () => memory } };
+  return { start, logTurn, promptBlock, brainSummary, _t: { predict, resolve, calibration, contradictions, addMemory, semanticSearch, reflectOnce, consciousnessExperiment, recordFeedback, recordEvaluation, createPlan, observe, curiosityQuestion, selfReport, getState: () => state, getMemory: () => memory } };
 };

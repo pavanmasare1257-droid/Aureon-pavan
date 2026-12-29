@@ -203,6 +203,7 @@ try {
 } catch (e) { console.error('[gmail] not started:', e && e.message); }
 
 // v52: shared owner check (the owner flag set when the owner code was verified, or the AVA_OWNER_UIDS list) for the powerful, owner-only tools below.
+const ownerMemory = require('./owner-memory');
 const ownerUid = async (uid) => {
   if (String(process.env.AVA_OWNER_UIDS || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean).includes(String(uid).toLowerCase())) return true;
   if (!db) return false;
@@ -210,7 +211,7 @@ const ownerUid = async (uid) => {
 };
 // Claude connector (MCP): read-only tools + "draft an e-mail" (a draft only; sending needs the owner's tap in the app). See mcp-server.js.
 try {
-  const mcp = require('./mcp-server').createMcp({ express, verifyAuth, getDb: () => db, gmailCore: gmailCoreRef, getTwin: () => app.locals.twin, phoneLoc: require('./phone-locator') });
+  const mcp = require('./mcp-server').createMcp({ express, verifyAuth, getDb: () => db, gmailCore: gmailCoreRef, getTwin: () => app.locals.twin, phoneLoc: require('./phone-locator'), isOwnerUid: ownerUid });
   app.use('/api/mcp-token', mcp.tokenRouter);
   app.use('/mcp', mcp.mcpRouter);
 } catch (e) { console.error('[mcp] not started:', e && e.message); }
@@ -224,6 +225,10 @@ try {
     }));
   } catch (e) { console.error('[phoneloc] not started:', e && e.message); }
 } catch (e) { console.error('[repotask] not started:', e && e.message); }
+// Ava Chat Assist: reply suggestions on the owner's chat apps. See chat-assist.js.
+try {
+  app.use('/api/chatassist', require('./chat-assist')({ express, verifyAuth, llm: llmText }));
+} catch (e) { console.error('[chatassist] not started:', e && e.message); }
 // App Agent: Ava operates one phone app the owner chose; sensitive clicks need the owner's Allow tap on the phone. See app-agent.js.
 try {
   app.use('/api/appagent', require('./app-agent').createRouter({ express, verifyAuth, llm: llmText }));
@@ -285,6 +290,29 @@ const AGENT_TOOLS = [
           },
           required: ['number', 'message']
         }
+      },
+      {
+        name: 'set_timed_reminder',
+        description: 'Phone notification reminder at a specific date and time. Use this (not save_reminder) whenever the user gives a time, e.g. "kal 7 baje dawai yaad dilana". If the time is unclear, ask.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            at: { type: 'STRING', description: 'Local time as YYYY-MM-DDTHH:mm' },
+            text: { type: 'STRING' },
+            repeat: { type: 'STRING', description: 'none or daily' }
+          },
+          required: ['at', 'text']
+        }
+      },
+      {
+        name: 'list_timed_reminders',
+        description: 'Lists upcoming timed reminders with their ids.',
+        parameters: { type: 'OBJECT', properties: {} }
+      },
+      {
+        name: 'cancel_timed_reminder',
+        description: 'Cancels a timed reminder by id (list them first).',
+        parameters: { type: 'OBJECT', properties: { id: { type: 'NUMBER' } }, required: ['id'] }
       },
       {
         name: 'set_alarm',
@@ -707,10 +735,17 @@ async function callGeminiWithModel(modelName, messages, systemPrompt, useTools, 
     payload.tools = [{ google_search: {} }];
   }
 
+  // chhoti baat-cheet par lambi "thinking" band, taaki jawab jaldi aaye (code wale sawaal par on rehti hai)
+  const lastText = String((messages[messages.length - 1] || {}).content || '');
+  if (/2\.5-flash/.test(modelName) && !useTools && lastText.length < 300 && !/```|code|error|bug|function|app bana/i.test(lastText)) {
+    payload.generationConfig = { thinkingConfig: { thinkingBudget: 0 } };
+  }
+
   const res = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${key}`,
     {
       method: 'POST',
+      signal: AbortSignal.timeout(90000),
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     }
@@ -744,7 +779,7 @@ async function callGemini(messages, systemPrompt, useTools) {
   if (!String(systemPrompt || '').includes('Style rules:')) systemPrompt = (systemPrompt || '') + STYLE_RULES;
   const keys = geminiKeys();
   if (!keys.length) throw new Error('GEMINI_API_KEY is not set in backend/.env');
-  return hedgedByKey(keys, geminiKeyStart, i => { geminiKeyStart = i; }, 7000,
+  return hedgedByKey(keys, geminiKeyStart, i => { geminiKeyStart = i; }, 4000,
     key => callGeminiWithKey(key, messages, systemPrompt, useTools));
 }
 
@@ -852,7 +887,7 @@ async function callGroq(messages, systemPrompt, useTools = false) {
   if (!String(systemPrompt || '').includes('Style rules:')) systemPrompt = (systemPrompt || '') + STYLE_RULES;
   const keys = groqKeys();
   if (!keys.length) throw new Error('GROQ_API_KEY is not set in backend/.env');
-  return hedgedByKey(keys, groqKeyStart, i => { groqKeyStart = i; }, 4000,
+  return hedgedByKey(keys, groqKeyStart, i => { groqKeyStart = i; }, 3000,
     key => callGroqWithKey(key, messages, systemPrompt, useTools));
 }
 
@@ -919,6 +954,7 @@ async function callGroqWithKey(key, messages, systemPrompt, useTools = false) {
     if (withTools) { body.tools = GROQ_TOOLS_SLIM; body.tool_choice = 'auto'; }
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
+      signal: AbortSignal.timeout(90000),
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
       body: JSON.stringify(body)
     });
@@ -1752,6 +1788,7 @@ app.post('/api/chat', verifyAuth, async (req, res) => {
     }
 
     let finalSystemPrompt = systemPrompt || '';
+    finalSystemPrompt += '\n\nWhen the user asks for a prompt (video, image, story, app or any AI tool): reply with one short line in the user\'s language, then ONE detailed, ready-to-paste prompt in English inside a single code block. Organise it under capital headings that fit the task. For video use: MAIN CHARACTER, OUTFIT, BACKGROUND, ACTIONS (second by second), CAMERA, LIGHTING, STYLE, MUSIC, DURATION AND ASPECT RATIO, AVOID. Be concrete about colours, movement and mood. If they will use their own photo, say to keep the same face. Offer a second version only if asked.';
 
     // Skill install: "<github link> skill install karo" is handled here without calling the AI.
     try {
@@ -1785,6 +1822,14 @@ app.post('/api/chat', verifyAuth, async (req, res) => {
         console.warn('Owner-check failed, continuing without it:', ownerErr.message);
       }
     }
+
+    if (uid && await ownerUid(uid)) {
+      const lastMine = [...messages].reverse().find((m) => m && m.role === 'user' && typeof m.content === 'string');
+      finalSystemPrompt += await ownerMemory.forChat(lastMine && lastMine.content);
+    }
+
+    // "kal", "2 ghante baad" samajhne ke liye abhi ka time
+    finalSystemPrompt += '\n\nAbhi (India time, YYYY-MM-DD HH:mm): ' + new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Kolkata' }).slice(0, 16);
 
     if (!tools) {
       // Plain chat turns have google_search available (see
@@ -2443,6 +2488,8 @@ app.use('/api/apk', require('./apk-maker')({
 
 // ---------- AI video generation (Veo) — all Gemini keys, auto switch ----------
 app.use('/api/generate-video', require('./video-gen')({ express, verifyAuth }));
+app.use('/api/director', require('./director')({ express, verifyAuth }));
+app.use('/api/social', require('./social')({ express, verifyAuth, isOwnerUid: ownerUid }));
 
 // ---------- Brain log (ever-growing neurons) + Lessons ----------
 try {

@@ -37,7 +37,7 @@ async function candles(market, symbol, tf) {
   const step = INTERVAL_MS[tf] || INTERVAL_MS['15m'];
   let rows;
   if (market === 'crypto') {
-    const r = await fetch(`https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(symbol)}&interval=${tf}&limit=500`);
+    const r = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${encodeURIComponent(symbol)}&interval=${tf}&limit=500`);
     if (!r.ok) throw new Error('Binance HTTP ' + r.status);
     rows = (await r.json()).map((k) => ({ t: k[0], close: Number(k[4]) }));
   } else {

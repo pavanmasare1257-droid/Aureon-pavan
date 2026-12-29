@@ -33,7 +33,7 @@ test('token: shown once, only the hash is stored, MCP rejects bad/revoked tokens
   assert.ok(!JSON.stringify([...h.db.store.values()]).includes(tok.split('.')[1]));
   const A = { authorization: 'Bearer ' + tok };
   assert.equal((await h.call('POST', '/mcp', A, rpc(1, 'ping'))).json.result.constructor, Object);
-  assert.equal((await h.call('POST', '/mcp', { authorization: 'Bearer ' + tok.slice(0, -1) + '0' }, rpc(1, 'ping'))).status, 401);
+  assert.equal((await h.call('POST', '/mcp', { authorization: 'Bearer ' + tok.slice(0, -1) + (tok.endsWith('0') ? '1' : '0') }, rpc(1, 'ping'))).status, 401);
   const tok2 = (await h.call('POST', '/api/mcp-token/create', { authorization: 'Bearer u1' }, {})).json.token;   // rotating kills the old one
   assert.equal((await h.call('POST', '/mcp', A, rpc(1, 'ping'))).status, 401);
   await h.call('POST', '/api/mcp-token/revoke', { authorization: 'Bearer u1' }, {});
@@ -49,7 +49,7 @@ test('protocol: initialize, notification, tools/list has no send/run/deploy tool
   assert.equal(init.protocolVersion, '2025-03-26'); assert.ok(init.capabilities.tools); assert.equal(init.serverInfo.name, 'aureon');
   assert.equal((await h.call('POST', '/mcp', A, { jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202);
   const names = (await h.call('POST', '/mcp', A, rpc(2, 'tools/list'))).json.result.tools.map((t) => t.name);
-  assert.deepEqual(names.sort(), ['aureon_overview', 'automations_list', 'gmail_draft', 'gmail_important', 'gmail_pending_drafts']);
+  assert.deepEqual(names.sort(), ['aureon_overview', 'automations_list', 'gmail_draft', 'gmail_important', 'gmail_pending_drafts', 'phone_locations', 'trade_lab_stats', 'ava_mind_state'].sort());
   assert.ok(!names.some((n) => /send|run|deploy|delete|pay/.test(n)));
   assert.equal((await h.call('POST', '/mcp', A, rpc(3, 'tools/call', { name: 'gmail_send', arguments: {} }))).json.error.code, -32602);
   assert.equal((await h.call('POST', '/mcp', A, rpc(4, 'nope'))).json.error.code, -32601);
