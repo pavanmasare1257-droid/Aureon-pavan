@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Aureon Security</title>
+<style>
+  :root { --gold:#d4af37; --gold-dim:rgba(212,175,55,.5); --bg:#0a0a0d; --bg2:#101014; --card:#15151b; --card-border:#24242e;
+          --danger:#ff6b6b; --ok:#4ade80; --warn:#f5a524; --muted:#8b8f99; --text:#f0f0f2; }
+  * { box-sizing:border-box; }
+  html, body { min-height:100%; }
+  body { margin:0; background:var(--bg); color:var(--text); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,sans-serif;
+         padding:20px 16px calc(70px + env(safe-area-inset-bottom,0px)); max-width:1100px; margin-left:auto; margin-right:auto; padding-top:calc(20px + env(safe-area-inset-top,0px)); }
+  h1 { color:var(--gold); font-size:21px; margin:0 0 4px; }
+  h2 { font-size:13px; font-weight:700; color:var(--gold); margin:0 0 12px; text-transform:uppercase; letter-spacing:.6px; }
+  .sub { color:var(--muted); font-size:13px; margin-bottom:14px; }
+  .nav a { display:inline-block; margin:0 0 14px; font-size:12px; font-weight:600; color:var(--gold); text-decoration:none; border:1px solid var(--card-border); border-radius:999px; padding:6px 12px; }
+  .chips { display:flex; gap:10px; flex-wrap:wrap; margin-bottom:6px; }
+  .chip { background:var(--card); border:1px solid var(--card-border); border-radius:8px; padding:8px 14px; font-size:12px; color:var(--muted); display:flex; align-items:center; gap:6px; }
+  .chip b { color:var(--text); font-size:15px; }
+  .card { background:linear-gradient(180deg,var(--card),var(--bg2)); border:1px solid var(--card-border); border-radius:12px; padding:14px; margin-bottom:10px; }
+  .row { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; }
+  .columns { display:grid; grid-template-columns:1fr; gap:24px; margin-top:22px; }
+  @media(min-width:800px){ .columns { grid-template-columns:1fr 1fr; } }
+  .col { min-width:0; }
+  .meta { font-size:12px; color:var(--muted); margin-top:3px; word-break:break-word; }
+  .name { font-weight:600; font-size:14px; word-break:break-all; }
+  .badge { font-size:10px; padding:3px 9px; border-radius:20px; font-weight:700; letter-spacing:.4px; text-transform:uppercase; display:inline-block; }
+  .HIGH { background:rgba(255,107,107,.13); color:var(--danger); border:1px solid rgba(255,107,107,.3); }
+  .MEDIUM { background:rgba(245,165,36,.13); color:var(--warn); border:1px solid rgba(245,165,36,.3); }
+  .LOW, .INFO { background:rgba(139,143,153,.13); color:var(--muted); border:1px solid rgba(139,143,153,.3); }
+  .BLOCKED { background:rgba(255,107,107,.13); color:var(--danger); border:1px solid rgba(255,107,107,.3); }
+  .ALERT { background:rgba(255,107,107,.13); color:var(--danger); border:1px solid rgba(255,107,107,.3); }
+  .apptag { font-size:10px; padding:2px 8px; border-radius:20px; background:rgba(139,143,153,.15); color:var(--muted); margin-left:6px; font-weight:600; }
+  details.help { margin:6px 0 12px; font-size:12px; color:var(--muted); } details.help summary { cursor:pointer; color:var(--gold); } details.help code { background:var(--bg2); padding:2px 6px; border-radius:4px; word-break:break-all; }
+  .tabs { display:flex; gap:8px; overflow-x:auto; margin:6px 0 16px; padding-bottom:4px; }
+  .tabs button { flex:none; background:var(--card); color:var(--text); border:1px solid var(--card-border); border-radius:999px; padding:8px 14px; font-size:13px; }
+  .tabs button.on { background:var(--gold); color:#141414; border-color:transparent; }
+  .tab { display:none; } .tab.on { display:block; }
+  textarea { width:100%; min-height:90px; background:var(--bg2); border:1px solid var(--card-border); color:var(--text); border-radius:8px; padding:10px 12px; font-size:13px; font-family:inherit; resize:vertical; }
+  select { background:var(--bg2); border:1px solid var(--card-border); color:var(--text); padding:9px 10px; border-radius:8px; font-size:13px; width:100%; }
+  label.opt { display:flex; align-items:flex-start; gap:10px; padding:10px 0; border-bottom:1px solid var(--card-border); font-size:13px; }
+  label.opt input { width:auto; margin-top:2px; } label.opt span small { display:block; color:var(--muted); margin-top:2px; font-size:12px; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:10px 0; } .grid2 label { font-size:12px; color:var(--muted); }
+  .verdict { font-size:15px; font-weight:800; letter-spacing:.5px; padding:6px 14px; border-radius:999px; display:inline-block; }
+  .v-LOW { background:rgba(74,222,128,.15); color:var(--ok); border:1px solid rgba(74,222,128,.4); }
+  .v-SUSPICIOUS { background:rgba(245,165,36,.15); color:var(--warn); border:1px solid rgba(245,165,36,.4); }
+  .v-DANGEROUS, .v-RISK { background:rgba(255,107,107,.15); color:var(--danger); border:1px solid rgba(255,107,107,.45); }
+  .v-GOOD { background:rgba(74,222,128,.15); color:var(--ok); border:1px solid rgba(74,222,128,.4); } .v-ATTENTION { background:rgba(245,165,36,.15); color:var(--warn); border:1px solid rgba(245,165,36,.4); }
+  .bar { height:8px; border-radius:6px; background:var(--bg2); overflow:hidden; margin:10px 0; } .bar i { display:block; height:100%; }
+  ul.rs { margin:8px 0 0; padding-left:0; list-style:none; } ul.rs li { font-size:13px; padding:7px 0; border-bottom:1px solid var(--card-border); display:flex; gap:8px; align-items:flex-start; }
+  .keybox { word-break:break-all; background:var(--bg2); border:1px dashed var(--gold); border-radius:8px; padding:10px; font-size:12px; margin:10px 0; user-select:all; }
+  .warnbox { border:1px solid rgba(255,107,107,.45); background:rgba(255,107,107,.08); border-radius:8px; padding:10px; font-size:12px; margin:8px 0; }
+  .FLAGGED, .MONITORED { background:rgba(245,165,36,.13); color:var(--warn); border:1px solid rgba(245,165,36,.3); }
+  button { background:var(--gold); color:#141414; border:none; border-radius:8px; padding:8px 14px; font-weight:600; font-size:13px; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--text); border:1px solid var(--card-border); }
+  input { background:var(--bg2); border:1px solid var(--card-border); color:var(--text); padding:10px 12px; border-radius:8px; font-size:13px; width:100%; }
+  .empty { color:var(--muted); font-size:13px; padding:12px 0; }
+  .addrow { display:grid; grid-template-columns:1fr 90px auto; gap:8px; margin-bottom:12px; }
+  .mode { text-transform:uppercase; font-weight:700; }
+  .mode.off { color:var(--danger); } .mode.monitor { color:var(--warn); } .mode.protect, .mode.strict { color:var(--ok); }
+</style>
+<!--THEME-->
+</head>
+<body>
+  <h1>🔐 Aureon Security Operations</h1>
+  <div class="sub">Mode: <span class="mode __MODE__">__MODE__</span> · auto-refresh 15s · defensive only (blocks requests, never attacks back)</div>
+  <div class="nav"><a id="sentinel-link" href="#">🛡️ Sentinel Dashboard →</a></div>
+  <div class="chips" id="chips"></div>
+  <div class="tabs" id="tabs">
+    <button class="on" data-t="overview">📊 Overview</button><button data-t="checker">🔎 Link / File check</button><button data-t="phone">📱 My Phone</button><button data-t="defense">🛡️ Defense</button><button data-t="access">🔑 Dashboard access</button><button data-t="soc">🧭 SOC</button><button data-t="firewall">🔥 Firewall</button><button data-t="intel">🧬 Threat intel</button><button data-t="endpoints">💻 Windows PC</button><button data-t="recovery">♻️ Backup</button><button data-t="health">✅ Self-test</button>
+  </div>
+  <div class="tab on" id="tab-overview">
+
+  <div class="columns">
+    <div class="col">
+      <h2>Blocked IPs</h2>
+      <div class="addrow">
+        <input id="b-ip" placeholder="IP to block (e.g. 203.0.113.9)">
+        <input id="b-min" type="number" min="1" value="60" title="minutes">
+        <button onclick="blockNow()">Block</button>
+      </div>
+      <div id="blocked"></div>
+
+      <h2 style="margin-top:24px">GitHub Guard</h2>
+      <div class="sub" style="margin-bottom:8px">Koi tumhare repo ko touch kare (push, force-push, collaborator add, public, deploy key, fork, clone spike) to alert + email.</div>
+      <div class="addrow" style="grid-template-columns:1fr auto">
+        <input id="g-repo" placeholder="owner/repo  ya  github.com URL">
+        <button onclick="addRepo()">Watch</button>
+      </div>
+      <input id="g-token" type="password" placeholder="GitHub token (optional — warna Render ka GITHUB_TOKEN)" style="margin-bottom:8px">
+      <input id="g-trusted" placeholder="Trusted GitHub usernames (comma) — optional" style="margin-bottom:10px">
+      <div id="gh"></div>
+      <div style="margin-bottom:10px"><button class="ghost" onclick="checkGithub()" id="gh-btn">Check now</button></div>
+      <details class="help"><summary>Real-time ke liye webhook setup</summary>
+        GitHub repo → Settings → Webhooks → Add webhook<br>
+        Payload URL: <code id="wh-url"></code><br>
+        Content type: <code>application/json</code> · Secret: <code>GITHUB_WEBHOOK_SECRET</code> (wahi Render par bhi)<br>
+        Events: <b>Send me everything</b>.
+      </details>
+
+      <h2 style="margin-top:24px">Security posture</h2>
+      <div style="margin-bottom:10px"><button onclick="runScan()" id="scan-btn">Run scan</button></div>
+      <div id="scan"><div class="empty">Config, dependencies aur source mein hardcoded secrets check karta hai.</div></div>
+    </div>
+    <div class="col">
+      <h2>Recent incidents</h2>
+      <div class="chips" id="apps" style="margin-bottom:10px"></div>
+      <div id="incidents"></div>
+    </div>
+  </div>
+
+</div>
+
+  <div class="tab" id="tab-checker">
+    <h2>Link, message ya file check karo</h2>
+    <div class="sub">Koi link, SMS / WhatsApp message paste karo — ya file chuno. Scam / phishing / malware ka andaza milega. (Link tumhare phone se nahi, server se khola jaata hai. File sirf memory mein jaanchi jaati hai, save nahi hoti.)</div>
+    <textarea id="chk-in" placeholder="https://... ya poora message yahan paste karo"></textarea>
+    <div style="margin:10px 0;display:flex;gap:8px;flex-wrap:wrap"><button onclick="checkText()" id="chk-btn">Check karo</button><button class="ghost" onclick="document.getElementById('chk-file').click()">📎 File chuno</button><input type="file" id="chk-file" style="display:none" onchange="checkFile(this)"></div>
+    <div id="chk-out"></div>
+  </div>
+
+  <div class="tab" id="tab-phone">
+    <h2>Mera phone</h2>
+    <div class="sub">Aureon app phone ki security settings aur installed apps ki list tumhare backend ko bhejti hai (kisi third party ko nahi). Ye ek posture check hai — antivirus nahi.</div>
+    <div style="margin-bottom:12px"><button onclick="addDevice()">+ Naya phone jodo</button></div>
+    <div id="dev-key"></div><div id="devices"></div>
+  </div>
+
+  <div class="tab" id="tab-defense">
+    <h2>Defense options</h2>
+    <div class="sub">Live badalte hain — redeploy nahi chahiye. Effective mode abhi: <b id="eff-mode"></b></div>
+    <div class="card" id="def-form"></div>
+  </div>
+
+  <div class="tab" id="tab-access">
+    <h2>Dashboard ka tala</h2>
+    <div class="sub">Sentinel aur Security dono dashboards ki suraksha yahin se control hoti hai.</div>
+    <div class="card" id="acc-status"></div>
+    <h2 style="margin-top:22px">Access log</h2><div id="acc-audit"></div>
+  </div>
+
+  <div class="tab" id="tab-soc">
+    <h2>Security Operations Center</h2>
+    <div class="sub">Events apne aap jud kar <b>cases</b> banate hain (kyun alert bana, saaf likha rehta hai). Ek akeli galat login = incident nahi; saboot milkar score banta hai.</div>
+    <div class="chips" id="soc-chips"></div>
+    <div style="margin:10px 0;display:flex;gap:8px;flex-wrap:wrap"><button class="ghost" onclick="loadSoc('active')">Active</button><button class="ghost" onclick="loadSoc('resolved')">Resolved</button><button class="ghost" onclick="loadSoc('')">Sab</button></div>
+    <div id="soc-cases"></div><div id="soc-detail"></div>
+    <h2 style="margin-top:22px">Detections ki precision (tumhare faisle se)</h2><div id="soc-fp"></div>
+  </div>
+
+  <div class="tab" id="tab-firewall">
+    <h2>Firewall policy</h2>
+    <div class="sub">Is backend tak aane wali traffic ke ordered rules — pehla match jeetta hai. Ye <b>application firewall</b> hai; Windows PC ke real firewall ke liye "Windows PC" tab. Dashboards kabhi lock nahi hote aur apna IP bhi block nahi kar sakte.</div>
+    <div id="fw-rules"></div>
+    <div class="card"><b>Naya rule</b>
+      <div class="grid2"><div><label>Naam</label><input id="fw-name" placeholder="Admin sirf mere IP se"></div><div><label>Action</label><select id="fw-action"><option>deny</option><option>allow</option><option>throttle</option></select></div>
+      <div><label>Source</label><select id="fw-kind"><option value="any">sab</option><option value="ip">ek IP</option><option value="cidr">CIDR range</option></select></div><div><label>IP / CIDR</label><input id="fw-val" placeholder="203.0.113.5 ya 203.0.113.0/24"></div>
+      <div><label>Path prefix</label><input id="fw-path" value="/" placeholder="/api/admin"></div><div><label>Throttle (req/10s)</label><input id="fw-thr" type="number" value="10"></div></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button onclick="addFw()">Rule jodo</button><button class="ghost" onclick="presetAdmin()">Preset: path sirf mere IP se</button></div></div>
+    <h2 style="margin-top:20px">Version history (rollback)</h2><div id="fw-hist"></div>
+  </div>
+
+  <div class="tab" id="tab-intel">
+    <h2>Threat intelligence</h2>
+    <div class="sub">Public blocklists (hijacked networks, botnet C2, malware domains) + tumhari apni IOC list. Match hone par request block, link scan DANGEROUS, aur SOC mein case.</div>
+    <div id="ti-feeds"></div><div style="margin:8px 0"><button class="ghost" onclick="refreshTi()">Feeds abhi refresh karo</button></div>
+    <div class="card"><b>Apna IOC jodo</b><div class="grid2"><div><label>Type</label><select id="ioc-type"><option value="ip">IP / CIDR</option><option value="domain">Domain</option><option value="hash">File SHA-256</option></select></div><div><label>Value</label><input id="ioc-val"></div></div><input id="ioc-note" placeholder="note (kyun?)" style="margin-bottom:8px"><button onclick="addIoc()">Jodo</button></div>
+    <div id="ti-iocs"></div>
+  </div>
+
+  <div class="tab" id="tab-endpoints">
+    <h2>Windows PC (Endpoint agent)</h2>
+    <div class="sub">PC par chhota agent chalta hai: Defender, firewall, khule ports, startup, scheduled tasks, unsigned programs padhta hai. Response action (IP block, firewall ON, process band) sirf <b>tumhare approve</b> karne par chalta hai, aur unka rollback hota hai. Agent: <code>windows-agent/aureon-agent.ps1</code></div>
+    <div style="margin-bottom:10px"><button onclick="addAgent()">+ Naya PC jodo</button></div><div id="ep-key"></div><div id="ep-agents"></div>
+    <h2 style="margin-top:20px">Actions (propose → approve → agent chalata hai)</h2>
+    <div class="card"><div class="grid2"><div><label>PC</label><select id="ep-agent"></select></div><div><label>Action</label><select id="ep-type"><option value="block_ip">IP block (Windows Firewall)</option><option value="unblock_ip">IP unblock</option><option value="enable_firewall">Firewall ON</option><option value="defender_update">Defender update</option><option value="defender_quick_scan">Defender quick scan</option><option value="terminate_process">Process band</option></select></div></div><input id="ep-p1" placeholder="IP / profile (Domain|Private|Public) / pid" style="margin-bottom:6px"><input id="ep-p2" placeholder="process naam (sirf terminate ke liye, jaise upd.exe)" style="margin-bottom:8px"><button onclick="proposeAction()">Propose</button></div>
+    <div id="ep-actions"></div>
+  </div>
+
+  <div class="tab" id="tab-recovery">
+    <h2>Backup &amp; recovery</h2>
+    <div class="sub">Signed backup (settings, firewall, IOC, operators, phones/PC keys ke hashes, GitHub repos). Tokens encrypted rehte hain, 2FA secret shamil nahi. Target: roz ek backup (RPO 24h), restore 15 min (RTO). <b>Backup tabhi kaam ka hai jab restore test kiya ho</b> — "Verify" us drill ka hissa hai.</div>
+    <div class="card"><div style="display:flex;gap:8px;flex-wrap:wrap"><button onclick="exportBackup()">⬇ Backup download</button><button class="ghost" onclick="document.getElementById('bk-verify').click()">🔍 Backup verify (drill)</button><button class="ghost" onclick="document.getElementById('bk-restore').click()">♻️ Restore</button></div>
+      <input type="file" id="bk-verify" accept=".json" style="display:none" onchange="verifyBackup(this)"><input type="file" id="bk-restore" accept=".json" style="display:none" onchange="restoreBackup(this)"><div id="bk-out" class="meta" style="margin-top:10px"></div></div>
+    <h2 style="margin-top:20px">Config version history</h2><div id="rc-hist"></div>
+  </div>
+
+  <div class="tab" id="tab-health">
+    <h2>Self-test &amp; compliance checklist</h2><div class="sub">Live config ki jaanch (kuch badalta nahi). Score = kitni zaroori suraksha cheezein on hain.</div>
+    <div style="margin-bottom:10px"><button onclick="runSelftest()">Self-test chalao</button></div><div id="st-out"></div>
+    <h2 style="margin-top:22px">Detection quality (false alarm / chhoote hue)</h2><div class="sub">Link / message / file scanners ko labelled samples par naapa jaata hai. Ye chhota synthetic set hai — indicator hai, certificate nahi.</div>
+    <div style="margin-bottom:10px"><button class="ghost" onclick="runEval()">Quality measure karo</button></div><div id="ev-out"></div>
+    <h2 style="margin-top:22px">Dependency vulnerabilities (OSV)</h2><div style="margin-bottom:10px"><button class="ghost" onclick="runDeps()">npm packages scan karo</button></div><div id="dp-out"></div>
+  </div>
+
+<script>
+const API = '/api/security';
+const OWNER_CODE = __OWNER_CODE_JSON__;
+document.getElementById('sentinel-link').href = '/api/sentinel/dashboard';
+
+function esc(s) { return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#039;'); }
+async function authFetch(url, opts) {
+  opts = opts || {}; opts.headers = Object.assign({ 'x-csrf': '1' }, opts.headers);
+  if (OWNER_CODE) opts.headers['x-owner-code'] = OWNER_CODE;
+  let r = await fetch(url, opts);
+  if (r.status === 403) {                                    // step-up: fresh 2FA code wanted for this action
+    const j = await r.clone().json().catch(() => ({}));
+    if (j.needTotp) { const c = prompt('2FA code (Authenticator ka 6-digit) daalo:'); if (c) { opts.headers['x-totp'] = c.trim(); r = await fetch(url, opts); } }
+  }
+  if (r.status === 401) { document.body.innerHTML = '<div style="padding:40px;text-align:center;color:#999">Session khatam ho gaya.<br>Dashboard link dobara kholo.</div>'; throw new Error('session expired'); }
+  return r;
+}
+function ago(t) { const s = Math.max(1, Math.round((Date.now() - (typeof t === 'number' ? t : Date.parse(t))) / 1000)); return s < 90 ? s + 's ago' : s < 5400 ? Math.round(s/60) + 'm ago' : s < 129600 ? Math.round(s/3600) + 'h ago' : Math.round(s/86400) + 'd ago'; }
+function left(t) { const m = Math.max(0, Math.round((t - Date.now()) / 60000)); return m >= 90 ? Math.round(m/60) + 'h left' : m + 'm left'; }
+
+async function load() {
+  try {
+    const r = await authFetch(API + '/stats');
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    document.getElementById('chips').innerHTML =
+      '<div class="chip"><b>' + d.blocked.length + '</b> blocked now</div>' +
+      '<div class="chip"><b>' + d.incidents24h + '</b> incidents / 24h</div>' +
+      '<div class="chip"><b>' + d.counters.blocked + '</b> requests blocked</div>' +
+      '<div class="chip"><b>' + d.counters.requests + '</b> requests seen</div>' +
+      '<div class="chip">your IP <b style="font-size:12px">' + esc(d.yourIp) + '</b></div>' +
+      (d.topRules.length ? '<div class="chip">top: <b style="font-size:12px">' + esc(d.topRules[0][0]) + ' ×' + d.topRules[0][1] + '</b></div>' : '');
+    document.getElementById('apps').innerHTML = (d.apps.length || d.ingestApps.length) ? d.apps.map(a => '<div class="chip"><b>' + a.count + '</b> ' + esc(a.app) + '</div>').join('') + d.ingestApps.filter(n => !d.apps.some(a => a.app === n)).map(n => '<div class="chip">' + esc(n) + ' · connected</div>').join('') : '';
+    document.getElementById('blocked').innerHTML = d.blocked.length ? d.blocked.map(b =>
+      '<div class="card row"><div><div class="name">' + esc(b.ip) + '</div><div class="meta">' + esc(b.reason) + ' · ' + esc(b.by) + ' · ' + left(b.until) + '</div></div>' +
+      '<button class="ghost" data-ip="' + esc(b.ip) + '" onclick="unblock(this.dataset.ip)">Unblock</button></div>').join('')
+      : '<div class="empty">Abhi koi IP blocked nahi.</div>';
+    document.getElementById('incidents').innerHTML = d.incidents.length ? d.incidents.map(i =>
+      '<div class="card"><div class="row"><div class="name">' + esc(i.rule) + (i.app && i.app !== 'aureon-backend' ? '<span class="apptag">' + esc(i.app) + '</span>' : '') + '</div><div><span class="badge ' + esc(i.severity) + '">' + esc(i.severity) + '</span> <span class="badge ' + esc(i.action) + '">' + esc(i.action) + '</span></div></div>' +
+      '<div class="meta">' + esc(i.ip) + ' · ' + esc(i.method) + ' ' + esc(i.path) + '</div>' +
+      '<div class="meta">' + esc(i.detail) + ' · ' + ago(i.t) + '</div></div>').join('')
+      : '<div class="empty">Koi incident nahi — sab shaant hai ✅</div>';
+  } catch (e) {
+    document.getElementById('chips').innerHTML = '<div class="chip">Load failed: ' + esc(e.message) + '</div>';
+  }
+}
+
+async function unblock(ip) { await authFetch(API + '/unblock', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ ip }) }); load(); }
+async function blockNow() {
+  const ip = document.getElementById('b-ip').value.trim(); const minutes = document.getElementById('b-min').value;
+  if (!ip) return;
+  const r = await authFetch(API + '/block', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ ip, minutes }) });
+  if (!r.ok) { const e = await r.json().catch(() => ({})); alert(e.error || 'failed'); return; }
+  document.getElementById('b-ip').value = ''; load();
+}
+async function runScan() {
+  const btn = document.getElementById('scan-btn'); btn.disabled = true; btn.textContent = 'Scanning…';
+  try {
+    const d = await (await authFetch(API + '/scan')).json();
+    const c = d.counts;
+    document.getElementById('scan').innerHTML =
+      '<div class="chips" style="margin-bottom:10px"><div class="chip"><b>' + c.HIGH + '</b> high</div><div class="chip"><b>' + c.MEDIUM + '</b> medium</div><div class="chip"><b>' + c.LOW + '</b> low</div><div class="chip"><b>' + d.filesScanned + '</b> files scanned</div></div>' +
+      (d.findings.length ? d.findings.map(f => '<div class="card"><div class="row"><div class="name" style="word-break:normal">' + esc(f.title) + '</div><span class="badge ' + esc(f.severity) + '">' + esc(f.severity) + '</span></div><div class="meta">' + esc(f.detail) + '</div>' + (f.fix ? '<div class="meta">Fix: ' + esc(f.fix) + '</div>' : '') + '</div>').join('') : '<div class="empty">Koi issue nahi mila ✅</div>');
+  } catch (e) { document.getElementById('scan').innerHTML = '<div class="empty">Scan failed: ' + esc(e.message) + '</div>'; }
+  btn.disabled = false; btn.textContent = 'Run scan';
+}
+function ghLine(r) {
+  const s = r.status || {}, p = s.posture;
+  const bits = [];
+  bits.push(r.hasToken ? 'own token' : 'shared token');
+  if (p) bits.push(p.visibility + (p.protected === true ? ' · protected' : p.protected === false ? ' · NOT protected' : '') + (p.collaborators != null ? ' · ' + p.collaborators + ' collaborators' : ''));
+  if (s.lastPush) bits.push('last push ' + esc(s.lastPush.actor) + ' ' + ago(s.lastPush.at));
+  if (s.traffic && s.traffic.lastDay) bits.push('clones today ' + s.traffic.lastDay.unique + ' unique');
+  return bits.join(' · ');
+}
+async function loadGithub() {
+  document.getElementById('wh-url').textContent = location.origin + API + '/github-webhook';
+  try {
+    const d = await (await authFetch(API + '/github')).json();
+    let h = '';
+    if (!d.tokenConfigured) h += '<div class="meta" style="margin-bottom:8px">⚠️ Render par GITHUB_TOKEN set nahi hai (ya har repo ko apna token do).</div>';
+    if (!d.webhookConfigured) h += '<div class="meta" style="margin-bottom:8px">ℹ️ GITHUB_WEBHOOK_SECRET set nahi — abhi sirf 5-min polling chal rahi hai, real-time nahi.</div>';
+    h += d.repos.length ? d.repos.map(r => '<div class="card"><div class="row"><div><div class="name">' + esc(r.repo) + '</div><div class="meta">' + ghLine(r) + '</div></div><button class="ghost" data-id="' + esc(r.id) + '" onclick="rmRepo(this.dataset.id)">Remove</button></div>' +
+      ((r.status.warnings || []).length ? '<div class="meta" style="color:var(--warn)">Blind spots: ' + esc(r.status.warnings.join(' · ')) + '</div>' : '') +
+      (r.status.lastError ? '<div class="meta" style="color:var(--danger)">' + esc(r.status.lastError) + '</div>' : '') +
+      '<div class="meta">checked ' + (r.status.lastCheck ? ago(r.status.lastCheck) : 'not yet') + '</div></div>').join('') : '<div class="empty">Koi repo watch nahi ho raha.</div>';
+    document.getElementById('gh').innerHTML = h;
+  } catch (e) { document.getElementById('gh').innerHTML = '<div class="empty">GitHub status load nahi hua</div>'; }
+}
+async function addRepo() {
+  const repo = document.getElementById('g-repo').value.trim(); if (!repo) return;
+  const r = await authFetch(API + '/github', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ repo, token: document.getElementById('g-token').value, trusted: document.getElementById('g-trusted').value }) });
+  if (!r.ok) { const e = await r.json().catch(() => ({})); alert(e.error || 'failed'); return; }
+  ['g-repo','g-token','g-trusted'].forEach(i => document.getElementById(i).value = ''); loadGithub(); setTimeout(loadGithub, 4000);
+}
+async function rmRepo(id) { if (!confirm('Is repo ki monitoring band karein?')) return; await authFetch(API + '/github/' + id, { method:'DELETE' }); loadGithub(); }
+async function checkGithub() { const b = document.getElementById('gh-btn'); b.disabled = true; b.textContent = 'Checking…'; await authFetch(API + '/github/check', { method:'POST' }); b.disabled = false; b.textContent = 'Check now'; loadGithub(); load(); }
+
+// ============ tabs ============
+document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('on', x === b));
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.id === 'tab-' + b.dataset.t));
+  if (b.dataset.t === 'phone') loadDevices(); if (b.dataset.t === 'defense') loadDefense(); if (b.dataset.t === 'access') loadAccess();
+});
+
+// ============ link / message / file checker ============
+function verdictBlock(r) {
+  if (r.error) return '<div class="card"><div class="meta" style="color:var(--danger)">' + esc(r.error) + '</div></div>';
+  const cls = r.verdict === 'LOW RISK' ? 'LOW' : r.verdict;
+  const color = r.score >= 60 ? 'var(--danger)' : r.score >= 25 ? 'var(--warn)' : 'var(--ok)';
+  let h = '<div class="card"><div class="row"><span class="verdict v-' + esc(cls) + '">' + esc(r.verdict) + '</span><b style="font-size:20px">' + r.score + '<small style="font-size:12px;color:var(--muted)"> / 100 risk</small></b></div>';
+  h += '<div class="bar"><i style="width:' + r.score + '%;background:' + color + '"></i></div>';
+  if (r.aiOpinion) h += '<div class="meta" style="margin:6px 0 10px">🤖 AI ki raay: ' + esc(r.aiOpinion) + '</div>';
+  h += '<ul class="rs">' + (r.reasons || []).map(x => '<li><span class="badge ' + esc(x.sev) + '">' + esc(x.sev) + '</span><span>' + esc(x.text) + '</span></li>').join('') + '</ul>';
+  if (r.links && r.links.length) h += '<h2 style="margin-top:14px">Message ke andar ke links</h2>' + r.links.map(l => '<div class="meta"><b>' + esc(l.verdict) + ' ' + l.score + '</b> · ' + esc(l.url) + '<br>' + esc((l.top || []).join(' · ')) + '</div>').join('');
+  const i = r.info || {};
+  const bits = [];
+  if (i.finalUrl) bits.push('Asli destination: ' + i.finalUrl); if (i.domainAgeDays != null) bits.push('Domain umar: ' + i.domainAgeDays + ' din'); if (i.title) bits.push('Page title: ' + i.title);
+  if (i.contentType) bits.push('Type: ' + i.contentType); if (i.detectedType) bits.push('File type: ' + i.detectedType); if (i.sha256) bits.push('SHA-256: ' + i.sha256);
+  if (i.redirects && i.redirects.length > 1) bits.push('Redirects: ' + i.redirects.join(' → '));
+  if (i.permissions && i.permissions.length) bits.push('APK permissions: ' + i.permissions.map(p => p.name).join(', '));
+  if (bits.length) h += '<details style="margin-top:10px"><summary>Technical details</summary>' + bits.map(b => '<div class="meta">' + esc(b) + '</div>').join('') + (i.virustotal ? '<div class="meta"><a style="color:var(--gold)" href="' + esc(i.virustotal) + '" target="_blank" rel="noopener noreferrer">VirusTotal par is hash ko dekho</a></div>' : '') + '</details>';
+  h += '<div class="warnbox" style="margin-top:12px"><b>Kya karna chahiye</b><br>' + (r.actions || []).map(a => '• ' + esc(a)).join('<br>') + '</div>';
+  return h + '<div class="meta">' + esc(r.note || '') + '</div></div>';
+}
+async function checkText() {
+  const t = document.getElementById('chk-in').value.trim(); if (!t) return;
+  const btn = document.getElementById('chk-btn'); btn.disabled = true; btn.textContent = 'Check ho raha hai…';
+  document.getElementById('chk-out').innerHTML = '<div class="empty">Link khol kar dekh rahe hain… (10-20 sec lag sakte hain)</div>';
+  try {
+    const single = /^\S+$/.test(t) && /[.:\/]/.test(t);
+    const r = await (await authFetch(API + (single ? '/scan/link' : '/scan/text'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(single ? { url: t } : { text: t }) })).json();
+    document.getElementById('chk-out').innerHTML = verdictBlock(r);
+  } catch (e) { document.getElementById('chk-out').innerHTML = '<div class="empty">Check fail: ' + esc(e.message) + '</div>'; }
+  btn.disabled = false; btn.textContent = 'Check karo';
+}
+async function checkFile(inp) {
+  const f = inp.files[0]; if (!f) return;
+  if (f.size > 15 * 1024 * 1024) { alert('File 15 MB se badi hai'); return; }
+  document.getElementById('chk-out').innerHTML = '<div class="empty">' + esc(f.name) + ' jaanchi ja rahi hai…</div>';
+  try {
+    const r = await (await authFetch(API + '/scan/file?name=' + encodeURIComponent(f.name), { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: f })).json();
+    document.getElementById('chk-out').innerHTML = verdictBlock(r);
+  } catch (e) { document.getElementById('chk-out').innerHTML = '<div class="empty">Check fail: ' + esc(e.message) + '</div>'; }
+  inp.value = '';
+}
+
+// ============ my phone ============
+async function loadDevices() {
+  const el = document.getElementById('devices');
+  try {
+    const d = await (await authFetch(API + '/devices')).json();
+    el.innerHTML = d.length ? d.map(x => '<div class="card"><div class="row"><div><div class="name">📱 ' + esc(x.name) + '</div><div class="meta">' + (x.last ? 'last check ' + ago(x.last.t) + ' · ' + x.last.findings + ' issue(s)' : 'abhi tak koi report nahi aayi') + '</div></div>' +
+      '<div>' + (x.last ? '<span class="verdict v-' + esc(x.last.level) + '">' + x.last.score + ' · ' + esc(x.last.level) + '</span> ' : '') + '<button class="ghost" data-id="' + esc(x.id) + '" onclick="showDevice(this.dataset.id)">Dekho</button> <button class="ghost" data-id="' + esc(x.id) + '" onclick="delDevice(this.dataset.id)">✕</button></div></div><div id="dev-' + esc(x.id) + '"></div></div>').join('') : '<div class="empty">Koi phone nahi jura. "+ Naya phone jodo" dabao.</div>';
+  } catch (e) { el.innerHTML = '<div class="empty">Load nahi hua</div>'; }
+}
+async function addDevice() {
+  const name = prompt('Phone ka naam (jaise "Pavan ka phone"):', 'My phone'); if (!name) return;
+  const r = await authFetch(API + '/devices', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
+  if (!r.ok) return; const k = await r.json();
+  document.getElementById('dev-key').innerHTML = '<div class="card"><b>Device key — sirf ABHI dikh rahi hai</b><div class="keybox" id="kb">' + esc(k.key) + '</div><div class="meta">Aureon app → Settings → <b>Phone Security</b> → "Device key" mein paste karo, phir "Abhi check karo". Ye key sirf reports bhej sakti hai, dashboard nahi khol sakti. Kho jaye to naya phone jodo.</div><button class="ghost" style="margin-top:8px" onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById(\'kb\').textContent);this.textContent=\'Copied ✓\'">Copy</button></div>';
+  loadDevices();
+}
+async function delDevice(id) { if (!confirm('Is phone ko hata dein? (uski saari reports delete)')) return; await authFetch(API + '/devices/' + id, { method: 'DELETE' }); loadDevices(); }
+async function showDevice(id) {
+  const box = document.getElementById('dev-' + id); box.innerHTML = '<div class="empty">…</div>';
+  const r = await authFetch(API + '/devices/' + id); if (!r.ok) { box.innerHTML = '<div class="empty">Abhi koi report nahi — app mein "Abhi check karo" dabao.</div>'; return; }
+  const d = await r.json(), l = d.latest, h = l.health || {};
+  let x = '<div class="bar"><i style="width:' + l.score + '%;background:' + (l.score >= 80 ? 'var(--ok)' : l.score >= 50 ? 'var(--warn)' : 'var(--danger)') + '"></i></div>';
+  x += '<div class="meta">' + esc(l.device.model || '') + ' · Android ' + esc(l.device.release || '?') + ' · patch ' + esc(l.device.patch || '?') + ' · ' + l.appCount + ' apps' + (h.storageFreePct != null ? ' · storage ' + h.storageFreePct + '% khali' : '') + (h.batteryTempC != null ? ' · battery ' + h.batteryTempC + '°C' : '') + '</div>';
+  x += '<ul class="rs">' + (l.findings.length ? l.findings.map(f => '<li><span class="badge ' + esc(f.sev) + '">' + esc(f.sev) + '</span><span>' + esc(f.text) + (f.fix ? '<br><small style="color:var(--muted)">→ ' + esc(f.fix) + '</small>' : '') + '</span></li>').join('') : '<li>Koi issue nahi mila ✅</li>') + '</ul>';
+  if (l.newApps && l.newApps.length) x += '<div class="meta" style="margin-top:8px">Pichhli report ke baad naye apps: ' + esc(l.newApps.map(a => a.label).join(', ')) + '</div>';
+  x += '<div class="meta" style="margin-top:6px">Score history: ' + d.history.map(p => p.score).join(' → ') + '</div>';
+  box.innerHTML = x;
+}
+
+// ============ defense options ============
+async function loadDefense() {
+  const d = await (await authFetch(API + '/settings')).json(), s = d.settings;
+  document.getElementById('eff-mode').textContent = d.effective.mode.toUpperCase() + ' · rate ' + d.effective.rateMax + '/10s' + (s.lockdown ? ' · 🔒 LOCKDOWN ON' : '');
+  const chk = (k, t, sub) => '<label class="opt"><input type="checkbox" id="d-' + k + '"' + (s[k] ? ' checked' : '') + '><span>' + t + '<small>' + sub + '</small></span></label>';
+  document.getElementById('def-form').innerHTML =
+    '<label style="font-size:12px;color:var(--muted)">Mode</label><select id="d-mode">' + ['env', 'monitor', 'protect', 'strict', 'off'].map(m => '<option value="' + m + '"' + ((s.mode || 'env') === m ? ' selected' : '') + '>' + ({ env: 'Render env wala (' + d.env.mode + ')', monitor: 'monitor — sirf log, block nahi', protect: 'protect — hamlon ko block (recommended)', strict: 'strict — SQL/XSS jaise patterns bhi block', off: 'off — band' }[m]) + '</option>').join('') + '</select>' +
+    '<div class="grid2"><div><label>Rate limit (req / 10 sec / IP)</label><input id="d-rate" type="number" min="20" max="5000" value="' + (s.rateMax || '') + '" placeholder="' + d.env.rateMax + ' (default)"></div><div><label>Auto-ban kitni der (min)</label><input id="d-ban" type="number" min="5" value="' + s.banMinutes + '"></div><div><label>Scanner-probe ban (ghante)</label><input id="d-probe" type="number" min="1" max="168" value="' + s.probeBanHours + '"></div></div>' +
+    chk('blockTools', 'Hacking tools ko block karo', 'sqlmap, nikto, nmap, nuclei, gobuster jaise tools ka User-Agent dikhte hi ban') +
+    chk('blockEmptyUA', 'Bina User-Agent wali requests block karo', 'Bots aksar ye chhodte hain. Dhyan: kuch asli clients bhi bina UA ke ho sakte hain') +
+    chk('alertEmail', 'HIGH attack par email alert', 'RESEND_API_KEY + ALERT_EMAIL_TO set hona chahiye') +
+    chk('lockdown', '🔒 LOCKDOWN (emergency)', 'Sirf neeche wali Allow-list ke IP aur ye dashboards chalenge; baaki sab 503. Asli users bhi ruk jayenge — sirf attack ke waqt on karo') +
+    '<label style="font-size:12px;color:var(--muted);display:block;margin-top:10px">Allow-list IPs (kabhi block nahi honge, lockdown mein bhi chalenge) — comma se alag</label><input id="d-allow" value="' + esc((s.allowIps || []).join(', ')) + '" placeholder="203.0.113.5, 198.51.100.7">' +
+    '<div style="margin-top:14px"><button onclick="saveDefense()">Save karo</button> <span class="meta" id="d-msg"></span></div>';
+}
+async function saveDefense() {
+  const g = id => document.getElementById(id);
+  if (g('d-lockdown').checked && !confirm('LOCKDOWN on karne se asli users bhi block ho jayenge (sirf allow-list chalegi). Pakka?')) return;
+  const body = { mode: g('d-mode').value, rateMax: g('d-rate').value ? parseInt(g('d-rate').value, 10) : 0, banMinutes: g('d-ban').value, probeBanHours: g('d-probe').value, blockTools: g('d-blockTools').checked, blockEmptyUA: g('d-blockEmptyUA').checked, alertEmail: g('d-alertEmail').checked, lockdown: g('d-lockdown').checked, allowIps: g('d-allow').value.split(/[ ,\n]+/).filter(Boolean) };
+  const r = await authFetch(API + '/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  g('d-msg').textContent = r.ok ? 'Save ho gaya ✓' : 'Save nahi hua'; loadDefense();
+}
+
+// ============ dashboard access (2FA, stealth, sessions, audit) ============
+async function loadAccess() {
+  const [st, au] = await Promise.all([authFetch(API + '/auth/status').then(r => r.json()), authFetch(API + '/auth/audit').then(r => r.json())]);
+  const chk = (id, on, t, sub) => '<label class="opt"><input type="checkbox" id="' + id + '"' + (on ? ' checked' : '') + ' onchange="saveAccess()"><span>' + t + '<small>' + sub + '</small></span></label>';
+  document.getElementById('acc-status').innerHTML =
+    '<div class="row"><div><b>2-Step (Authenticator app)</b><div class="meta">' + (st.totpEnabled ? '✅ ON' : '⚠️ OFF — abhi sirf owner code se khulta hai') + (st.recoveryMode ? ' · recovery mode (DASH_TOTP_DISABLE=1)' : '') + '</div></div>' + (st.totpEnabled ? '<button class="ghost" onclick="disable2fa()">Band karo</button>' : '<button onclick="setup2fa()">Setup 2FA</button>') + '</div><div id="totp-setup"></div>' +
+    chk('a-stepup', st.stepUp, 'Step-up 2FA', 'Fix approve karna, IP block/unblock, settings badalna — in par har baar naya 2FA code poocha jaye (2FA on hona chahiye)') +
+    '<div class="grid2"><div><label>Session idle timeout (min)</label><input id="a-idle" type="number" min="5" max="240" value="' + st.idleMin + '" onchange="saveAccess()"></div></div>' +
+    '<label style="font-size:12px;color:var(--muted)">Dashboard sirf in IP se khule (optional, khali = sab) — tumhara abhi ka IP: <b>' + esc(st.yourIp) + '</b></label><input id="a-ips" value="' + esc((st.allowIps || []).join(', ')) + '" placeholder="khali chhodo, ya IP daalo (mobile data mein IP badalta rehta hai)" onchange="saveAccess()">' +
+    '<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><button class="ghost" onclick="revokeOthers()">Baaki sab sessions band karo (' + (st.sessions - 1 > 0 ? st.sessions - 1 : 0) + ')</button><button class="ghost" onclick="logout()">Logout</button></div>' +
+    (st.globalLock ? '<div class="warnbox">⚠️ Abhi naye logins band hain (bahut galat attempts). 15 min mein khulenge.</div>' : '');
+  document.getElementById('acc-audit').innerHTML = au.length ? au.slice(0, 40).map(a => '<div class="card"><div class="row"><div class="name" style="font-size:13px">' + esc(a.event) + '</div><div class="meta">' + ago(a.t) + '</div></div><div class="meta">' + esc(a.ip) + ' · ' + esc(a.detail) + '</div><div class="meta" style="opacity:.7">' + esc(a.ua) + '</div></div>').join('') : '<div class="empty">Abhi koi entry nahi</div>';
+}
+async function saveAccess() {
+  const body = { stepUp: document.getElementById('a-stepup').checked, idleMin: document.getElementById('a-idle').value, allowIps: document.getElementById('a-ips').value.split(/[ ,\n]+/).filter(Boolean) };
+  const r = await authFetch(API + '/auth/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!r.ok) { const e = await r.json().catch(() => ({})); alert(e.error || 'Save nahi hua'); } loadAccess();
+}
+async function setup2fa() {
+  const r = await authFetch(API + '/auth/totp/start', { method: 'POST' }); if (!r.ok) { const e = await r.json().catch(() => ({})); alert(e.error || 'fail'); return; }
+  const d = await r.json();
+  document.getElementById('totp-setup').innerHTML = '<div class="keybox">' + esc(d.secret) + '</div><div class="meta">Authenticator app (Google / Microsoft / Aegis) mein "Enter a setup key" se ye key daalo, ya neeche link dabao (phone par seedha app khulega):</div><div style="margin:8px 0"><a style="color:var(--gold)" href="' + esc(d.otpauth) + '">Authenticator mein add karo</a></div><input id="totp-c" inputmode="numeric" maxlength="6" placeholder="app ka 6-digit code" style="max-width:200px"> <button onclick="confirm2fa()">Confirm</button>';
+}
+async function confirm2fa() {
+  const r = await authFetch(API + '/auth/totp/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: document.getElementById('totp-c').value }) });
+  if (r.ok) { alert('2FA ON ho gaya ✅\nLost phone ho jaye to Render par DASH_TOTP_DISABLE=1 daal kar wapas aa sakte ho.'); loadAccess(); } else { const e = await r.json().catch(() => ({})); alert(e.error || 'galat code'); }
+}
+async function disable2fa() {
+  const c = prompt('2FA band karne ke liye abhi ka 6-digit code daalo:'); if (!c) return;
+  const r = await authFetch(API + '/auth/totp/disable', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: c }) });
+  if (!r.ok) alert('Galat code'); loadAccess();
+}
+async function revokeOthers() { await authFetch(API + '/auth/sessions/revoke', { method: 'POST' }); loadAccess(); }
+async function logout() { await authFetch(API + '/auth/logout', { method: 'POST' }); document.body.innerHTML = '<div style="padding:40px;text-align:center;color:#999">Logout ho gaye.</div>'; }
+
+
+// ============================================================ v9 additions
+const $ = (id) => document.getElementById(id);
+async function jget(p) { const r = await authFetch(API + p); return r.json(); }
+async function jsend(m, p, b) { const r = await authFetch(API + p, { method: m, headers: { 'Content-Type': 'application/json' }, body: b ? JSON.stringify(b) : undefined }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status)); return j; }
+const guard = (fn) => async (...a) => { try { await fn(...a); } catch (e) { if (e.message !== 'session expired') alert(e.message); } };
+function sevBadge(s) { return '<span class="badge ' + (s === 'CRITICAL' ? 'HIGH' : esc(s)) + '">' + esc(s) + '</span>'; }
+document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => {
+  const t = b.dataset.t;
+  if (t === 'soc') loadSoc('active'); if (t === 'firewall') loadFw(); if (t === 'intel') loadTi(); if (t === 'endpoints') loadEp(); if (t === 'recovery') loadRecovery(); if (t === 'health') runSelftest();
+}));
+
+// ---- SOC ----
+async function loadSoc(status) {
+  const [st, cs] = await Promise.all([jget('/soc/stats'), jget('/soc/cases' + (status ? '?status=' + status : ''))]);
+  $('soc-chips').innerHTML = '<div class="chip"><b>' + st.active + '</b> active</div>' + ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].map(s => '<div class="chip"><b>' + st.bySeverity[s] + '</b> ' + s + '</div>').join('') + '<div class="chip">MTTR <b>' + (st.mttrMinutes == null ? '—' : st.mttrMinutes + ' min') + '</b></div>';
+  $('soc-cases').innerHTML = cs.length ? cs.map(c => '<div class="card"><div class="row"><div><div class="name">' + sevBadge(c.severity) + ' ' + esc(c.title) + '</div><div class="meta">' + esc(c.id) + ' · ' + esc(c.entity) + ' · score ' + c.score + ' · ' + c.events + ' events · ' + esc(c.status) + (c.assignee ? ' · ' + esc(c.assignee) : '') + ' · ' + ago(c.updated) + '</div></div><button class="ghost" data-id="' + esc(c.id) + '" onclick="showCase(this.dataset.id)">Kholo</button></div></div>').join('') : '<div class="empty">Koi case nahi — sab shaant ✅</div>';
+  $('soc-fp').innerHTML = st.rules.length ? '<ul class="rs">' + st.rules.map(r => '<li><b style="min-width:190px">' + esc(r.rule) + '</b><span>sahi ' + r.tp + ' · galat alarm ' + r.fp + ' · benign ' + r.benign + (r.precision != null ? ' · precision <b>' + r.precision + '%</b>' : '') + '</span></li>').join('') + '</ul>' : '<div class="empty">Abhi koi case resolve nahi hua. Case band karte waqt "true / false positive" chunoge to yahan dikhega.</div>';
+}
+const showCase = guard(async (id) => {
+  const c = await jget('/soc/cases/' + id);
+  const ev = c.events.slice().reverse().map(e => '<tr><td>' + new Date(e.t).toLocaleTimeString() + '</td><td>' + esc(e.ip) + '</td><td>' + esc(e.rule) + '</td><td>' + esc(e.severity) + '</td><td>' + esc(e.action) + '</td><td>' + esc(e.detail) + (e.ioc ? ' <b>[' + esc(e.ioc) + ']</b>' : '') + '</td></tr>').join('');
+  const ip = (c.entity.match(/^ip:(.+)$/) || [])[1];
+  $('soc-detail').innerHTML = '<div class="card" style="border-color:var(--gold)"><div class="row"><b>' + esc(c.id) + ' — ' + esc(c.title) + '</b>' + sevBadge(c.severity) + '</div>' +
+    '<h2 style="margin-top:12px">Kyun incident bana</h2><ul class="rs">' + c.why.map(w => '<li>' + esc(w) + '</li>').join('') + '</ul>' +
+    '<h2 style="margin-top:12px">Timeline</h2><div style="overflow-x:auto"><table style="font-size:12px;border-collapse:collapse;width:100%"><tr style="color:var(--muted)"><td>time</td><td>ip</td><td>rule</td><td>sev</td><td>action</td><td>detail</td></tr>' + ev + '</table></div>' +
+    '<h2 style="margin-top:12px">Notes</h2>' + (c.notes.map(n => '<div class="meta">' + new Date(n.t).toLocaleString() + ' — <b>' + esc(n.by) + '</b>: ' + esc(n.text) + '</div>').join('') || '<div class="meta">—</div>') +
+    '<textarea id="cs-note" placeholder="analyst note…" style="min-height:60px;margin-top:8px"></textarea>' +
+    '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><button class="ghost" onclick="caseDo(\'' + c.id + '\',{note:$(\'cs-note\').value})">Note save</button><button class="ghost" onclick="caseDo(\'' + c.id + '\',{status:\'investigating\'})">Investigating</button><button onclick="caseDo(\'' + c.id + '\',{status:\'resolved\',resolution:\'true_positive\'})">✔ Sahi alert (resolve)</button><button class="ghost" onclick="caseDo(\'' + c.id + '\',{status:\'resolved\',resolution:\'false_positive\'})">✖ Galat alarm</button><button class="ghost" onclick="caseDo(\'' + c.id + '\',{status:\'resolved\',resolution:\'benign\'})">Benign</button>' + (ip ? '<button class="ghost" onclick="blockCaseIp(\'' + esc(ip) + '\')">⛔ IP block</button>' : '') + '</div>' +
+    '<div style="margin-top:10px" class="meta">Evidence export: <a style="color:var(--gold)" href="' + API + '/soc/cases/' + c.id + '/export?format=html" target="_blank">HTML report</a> · <a style="color:var(--gold)" href="' + API + '/soc/cases/' + c.id + '/export?format=json">JSON</a> · <a style="color:var(--gold)" href="' + API + '/soc/cases/' + c.id + '/export?format=csv">CSV</a> (SHA-256 integrity hash ke saath)</div></div>';
+  $('soc-detail').scrollIntoView({ behavior: 'smooth' });
+});
+const caseDo = guard(async (id, patch) => { await jsend('PATCH', '/soc/cases/' + id, patch); await showCase(id); loadSoc('active'); });
+const blockCaseIp = guard(async (ip) => { if (!confirm(ip + ' ko 24 ghante ke liye block karein?')) return; await jsend('POST', '/block', { ip, minutes: 1440 }); alert('Block ho gaya'); load(); });
+
+// ---- Firewall ----
+async function loadFw() {
+  const d = await jget('/firewall');
+  $('fw-rules').innerHTML = d.rules.length ? d.rules.map((r, i) => '<div class="card"><div class="row"><div><div class="name"><span class="badge ' + (r.action === 'allow' ? 'LOW' : 'HIGH') + '">' + esc(r.action) + '</span> ' + esc(r.name) + (r.enabled ? '' : ' <span class="meta">(off)</span>') + '</div><div class="meta">' + (r.src.kind === 'any' ? 'sab' : esc(r.src.value)) + ' → ' + esc(r.path) + (r.methods.length ? ' [' + esc(r.methods.join(',')) + ']' : '') + (r.action === 'throttle' ? ' · max ' + r.throttleMax + '/10s' : '') + ' · hits ' + (r.hits || 0) + ' · ' + esc(r.createdBy) + '</div></div><div style="display:flex;gap:4px"><button class="ghost" data-id="' + esc(r.id) + '" onclick="fwMove(this.dataset.id,\'up\')">↑</button><button class="ghost" data-id="' + esc(r.id) + '" onclick="fwMove(this.dataset.id,\'down\')">↓</button><button class="ghost" data-id="' + esc(r.id) + '" onclick="fwDel(this.dataset.id)">✕</button></div></div></div>').join('') : '<div class="empty">Koi rule nahi. (Bina rule ke sab traffic normal chalta hai.)</div>';
+  $('fw-hist').innerHTML = d.history.length ? '<ul class="rs">' + d.history.map(h => '<li><span>' + new Date(h.t).toLocaleString() + ' · ' + esc(h.by) + ' · ' + esc(h.note) + '</span><button class="ghost" data-id="' + esc(h.id) + '" onclick="rollbackTo(\'firewall\',this.dataset.id)">Wapas yahan</button></li>').join('') + '</ul>' : '<div class="empty">—</div>';
+}
+const addFw = guard(async () => {
+  const kind = $('fw-kind').value, action = $('fw-action').value;
+  const body = { name: $('fw-name').value, action, src: kind === 'any' ? { kind } : { kind, value: $('fw-val').value.trim() }, path: $('fw-path').value || '/' };
+  if (action === 'throttle') body.throttleMax = parseInt($('fw-thr').value, 10) || 10;
+  await jsend('POST', '/firewall', body); $('fw-name').value = ''; loadFw();
+});
+const presetAdmin = guard(async () => {
+  const path = prompt('Kaunsa path sirf tumhare IP ke liye khula rakhna hai? (jaise /api/admin)', '/api/admin'); if (!path) return;
+  const me = (await jget('/auth/status')).yourIp;
+  await jsend('POST', '/firewall', { name: 'allow owner → ' + path, action: 'allow', src: { kind: 'ip', value: me }, path });
+  await jsend('POST', '/firewall', { name: 'deny everyone else → ' + path, action: 'deny', src: { kind: 'any' }, path }); loadFw();
+});
+const fwMove = guard(async (id, dir) => { await jsend('POST', '/firewall/' + id + '/move', { dir }); loadFw(); });
+const fwDel = guard(async (id) => { if (!confirm('Rule hata dein?')) return; await authFetch(API + '/firewall/' + id, { method: 'DELETE' }); loadFw(); });
+const rollbackTo = guard(async (ns, id) => { if (!confirm('Is version par wapas jayein?')) return; await jsend('POST', '/recovery/rollback', { ns, id }); alert('Rollback ho gaya'); if (ns === 'firewall') loadFw(); loadRecovery(); });
+
+// ---- Threat intel ----
+async function loadTi() {
+  const d = await jget('/ti');
+  $('ti-feeds').innerHTML = (d.feedsDisabledByEnv ? '<div class="warnbox">SECURITY_THREAT_FEEDS=off — downloads band hain.</div>' : '') + d.feeds.map(f => '<div class="card"><label class="opt" style="border:none;padding:0"><input type="checkbox" ' + (f.on ? 'checked' : '') + ' onchange="tiFeed(\'' + f.id + '\',this.checked)"><span>' + esc(f.name) + '<small>' + (f.on ? (f.count + ' entries · ' + (f.at ? 'updated ' + ago(f.at) : 'abhi download nahi hua')) : 'off') + (f.error ? ' · <span style="color:var(--danger)">' + esc(f.error) + '</span>' : '') + '</small></span></label></div>').join('');
+  const all = [...d.iocs.ips.map(x => ['ip', x]), ...d.iocs.domains.map(x => ['domain', x]), ...d.iocs.hashes.map(x => ['hash', x])];
+  $('ti-iocs').innerHTML = all.length ? all.map(([t, x]) => '<div class="card row"><div><div class="name">' + esc(t) + ' · ' + esc(x.value.slice(0, 40)) + '</div><div class="meta">' + esc(x.note) + ' · ' + esc(x.by) + ' · ' + ago(x.at) + '</div></div><button class="ghost" data-t="' + t + '" data-v="' + esc(x.value) + '" onclick="rmIoc(this.dataset.t,this.dataset.v)">✕</button></div>').join('') : '<div class="empty">Apni IOC list khali hai.</div>';
+}
+const tiFeed = guard(async (id, on) => { await jsend('POST', '/ti/feed', { id, on }); loadTi(); });
+const refreshTi = guard(async () => { await jsend('POST', '/ti/refresh'); loadTi(); });
+const addIoc = guard(async () => { await jsend('POST', '/ti/ioc', { type: $('ioc-type').value, value: $('ioc-val').value, note: $('ioc-note').value }); $('ioc-val').value = ''; $('ioc-note').value = ''; loadTi(); });
+const rmIoc = guard(async (type, value) => { const r = await authFetch(API + '/ti/ioc', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type, value }) }); if (!r.ok) throw new Error('hata nahi paya'); loadTi(); });
+
+// ---- Windows endpoints ----
+async function loadEp() {
+  const [ag, ac] = await Promise.all([jget('/endpoint/agents'), jget('/endpoint/actions')]);
+  $('ep-agents').innerHTML = ag.length ? ag.map(a => '<div class="card"><div class="row"><div><div class="name">' + (a.online ? '🟢' : '⚪') + ' ' + esc(a.name) + '</div><div class="meta">' + (a.last ? esc(a.last.host.name || '') + ' · ' + esc(a.last.host.os || '') + ' · ' + a.last.findings + ' issue(s) · ' + ago(a.last.t) : 'abhi tak report nahi aayi') + '</div></div><div>' + (a.last ? '<span class="verdict v-' + esc(a.last.level) + '">' + a.last.score + '</span> ' : '') + '<button class="ghost" data-id="' + esc(a.id) + '" onclick="showAgent(this.dataset.id)">Dekho</button> <button class="ghost" data-id="' + esc(a.id) + '" onclick="delAgent(this.dataset.id)">✕</button></div></div><div id="ag-' + esc(a.id) + '"></div></div>').join('') : '<div class="empty">Koi PC nahi jura.</div>';
+  $('ep-agent').innerHTML = ag.map(a => '<option value="' + esc(a.id) + '">' + esc(a.name) + '</option>').join('');
+  $('ep-actions').innerHTML = ac.length ? ac.slice(0, 25).map(a => '<div class="card"><div class="row"><div><div class="name">' + esc(a.type) + ' <span class="meta">' + esc(JSON.stringify(a.params)) + '</span></div><div class="meta"><b>' + esc(a.status) + '</b> · by ' + esc(a.proposedBy) + (a.approvedBy ? ' · approved ' + esc(a.approvedBy) : '') + (a.result ? ' · ' + esc(a.result) : '') + ' · ' + ago(a.createdAt) + '</div></div><div style="display:flex;gap:4px;flex-wrap:wrap">' +
+    (a.status === 'proposed' ? '<button data-id="' + esc(a.id) + '" onclick="epDo(this.dataset.id,\'approve\')">Approve</button><button class="ghost" data-id="' + esc(a.id) + '" onclick="epDo(this.dataset.id,\'reject\')">Reject</button>' : '') + (a.status === 'done' && a.type === 'block_ip' ? '<button class="ghost" data-id="' + esc(a.id) + '" onclick="epDo(this.dataset.id,\'rollback\')">↩ Rollback</button>' : '') + '</div></div></div>').join('') : '<div class="empty">Koi action nahi.</div>';
+}
+const showAgent = guard(async (id) => {
+  const box = $('ag-' + id); const r = await authFetch(API + '/endpoint/agents/' + id); if (!r.ok) { box.innerHTML = '<div class="meta">Abhi report nahi.</div>'; return; } const l = await r.json();
+  box.innerHTML = '<div class="bar"><i style="width:' + l.score + '%;background:' + (l.score >= 80 ? 'var(--ok)' : l.score >= 50 ? 'var(--warn)' : 'var(--danger)') + '"></i></div><ul class="rs">' + (l.findings.length ? l.findings.map(f => '<li><span class="badge ' + esc(f.sev) + '">' + esc(f.sev) + '</span><span>' + esc(f.text) + '<br><small style="color:var(--muted)">→ ' + esc(f.fix) + '</small></span></li>').join('') : '<li>Koi issue nahi ✅</li>') + '</ul>';
+});
+const addAgent = guard(async () => {
+  const name = prompt('PC ka naam:', 'My Windows PC'); if (!name) return;
+  const k = await jsend('POST', '/endpoint/agents', { name });
+  $('ep-key').innerHTML = '<div class="card"><b>Agent key — sirf ABHI dikh rahi hai</b><div class="keybox">' + esc(k.key) + '</div><div class="meta">PC par PowerShell <b>Administrator</b> se:</div><div class="keybox">.\\aureon-agent.ps1 -Install -Server ' + esc(location.origin) + ' -Key ' + esc(k.key) + '</div><div class="meta">Script pehle khud padh lo (plain text hai). Ye sirf report bhej sakta hai aur tumhare approve kiye actions chalata hai.</div></div>'; loadEp();
+});
+const delAgent = guard(async (id) => { if (!confirm('Is PC ko hata dein?')) return; await authFetch(API + '/endpoint/agents/' + id, { method: 'DELETE' }); loadEp(); });
+const proposeAction = guard(async () => {
+  const type = $('ep-type').value, p1 = $('ep-p1').value.trim(), p2 = $('ep-p2').value.trim(); let params = {};
+  if (type === 'block_ip' || type === 'unblock_ip') params = { ip: p1 }; else if (type === 'enable_firewall') params = { profile: p1 }; else if (type === 'terminate_process') params = { pid: p1, name: p2 };
+  await jsend('POST', '/endpoint/actions', { agentId: $('ep-agent').value, type, params }); loadEp();
+});
+const epDo = guard(async (id, verb) => { await jsend('POST', '/endpoint/actions/' + id + '/' + verb); loadEp(); });
+
+// ---- backup / recovery ----
+async function loadRecovery() {
+  const parts = await Promise.all(['firewall', 'defense', 'iocs'].map(ns => jget('/recovery/history/' + ns).then(l => [ns, l])));
+  $('rc-hist').innerHTML = parts.map(([ns, l]) => '<h2 style="margin-top:12px">' + ns + '</h2>' + (l.length ? '<ul class="rs">' + l.slice(0, 6).map(h => '<li><span>' + new Date(h.t).toLocaleString() + ' · ' + esc(h.by) + ' · ' + esc(h.note) + '</span><button class="ghost" data-ns="' + ns + '" data-id="' + esc(h.id) + '" onclick="rollbackTo(this.dataset.ns,this.dataset.id)">Wapas</button></li>').join('') + '</ul>' : '<div class="meta">koi change nahi</div>')).join('');
+}
+const exportBackup = guard(async () => {
+  const r = await authFetch(API + '/recovery/export'); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'export fail');
+  const blob = await r.blob(), a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'aureon-backup-' + new Date().toISOString().slice(0, 10) + '.json'; a.click(); $('bk-out').textContent = 'Backup download ho gaya ✓ — ise safe jagah rakho (usme access ke hashes aur encrypted tokens hain).';
+});
+async function readJson(inp) { const f = inp.files[0]; inp.value = ''; if (!f) return null; try { return JSON.parse(await f.text()); } catch (e) { throw new Error('File JSON nahi hai'); } }
+const verifyBackup = guard(async (inp) => { const b = await readJson(inp); if (!b) return; const v = await jsend('POST', '/recovery/verify', b); $('bk-out').innerHTML = v.ok ? '✅ Backup valid hai (' + esc(v.createdAt) + ', ' + esc(v.createdBy) + '). Sections: ' + esc(Object.entries(v.counts).map(([k, n]) => k + ':' + n).join(', ')) : '❌ ' + esc(v.problems.join('; ')); });
+const restoreBackup = guard(async (inp) => { const b = await readJson(inp); if (!b) return; if (!confirm('Restore se maujooda settings / rules / IOC / operators badal jayenge. Pakka?')) return; const r = await jsend('POST', '/recovery/import', b); $('bk-out').textContent = 'Restore: ' + r.restored.join(', ') + '. ' + r.note; });
+
+// ---- self-test / quality / deps ----
+const runSelftest = guard(async () => {
+  const d = await jget('/health/selftest'), areas = {}; d.checks.forEach(c => (areas[c.area] = areas[c.area] || []).push(c));
+  $('st-out').innerHTML = '<div class="card"><div class="row"><b>Score ' + d.score + '/100</b><span class="meta">' + d.passed + ' / ' + d.total + ' checks pass</span></div><div class="bar"><i style="width:' + d.score + '%;background:' + (d.score >= 80 ? 'var(--ok)' : d.score >= 55 ? 'var(--warn)' : 'var(--danger)') + '"></i></div></div>' + Object.entries(areas).map(([a, cs]) => '<h2 style="margin-top:12px">' + esc(a) + '</h2><ul class="rs">' + cs.map(c => '<li>' + (c.ok ? '✅' : '❌') + '<span>' + esc(c.name) + '<br><small style="color:var(--muted)">' + esc(c.detail) + (c.ok ? '' : ' · ' + esc(c.sev)) + '</small></span></li>').join('') + '</ul>').join('');
+});
+const runEval = guard(async () => {
+  $('ev-out').innerHTML = '<div class="empty">Naap rahe hain…</div>'; const d = await jget('/health/eval?fresh=1');
+  const row = (n, m) => '<tr><td>' + n + '</td><td>' + m.total + '</td><td><b>' + m.precision + '%</b></td><td><b>' + m.recall + '%</b></td><td>' + m.fpr + '%</td></tr>';
+  const miss = (o) => ['links', 'messages', 'files'].flatMap(k => o[k].misses.map(x => esc(k + ': ' + x.kind + ' — ' + x.item)));
+  $('ev-out').innerHTML = '<div class="card"><table style="font-size:13px;border-collapse:collapse;width:100%"><tr style="color:var(--muted)"><td>set</td><td>n</td><td>precision</td><td>recall</td><td>false-alarm rate</td></tr>' + row('links (tuning)', d.links) + row('messages (tuning)', d.messages) + row('files (tuning)', d.files) + row('links (held-out)', d.holdout.links) + row('messages (held-out)', d.holdout.messages) + row('files (held-out)', d.holdout.files) + '</table><div class="meta" style="margin-top:8px">Held-out ka <b>pehli baar</b> ka honest result: ' + esc(d.holdout.firstRun) + '</div><div class="meta">' + esc(d.note) + '</div>' + (miss(d).concat(miss(d.holdout)).length ? '<div class="warnbox">' + miss(d).concat(miss(d.holdout)).join('<br>') + '</div>' : '') + '</div>';
+});
+const runDeps = guard(async () => {
+  $('dp-out').innerHTML = '<div class="empty">OSV se pooch rahe hain…</div>'; const d = await jget('/health/deps?fresh=1');
+  $('dp-out').innerHTML = d.error ? '<div class="warnbox">' + esc(d.error) + '</div>' : '<div class="card"><b>' + d.packages + ' packages · ' + d.vulnerable + ' vulnerable</b>' + (d.vulns.length ? '<ul class="rs">' + d.vulns.map(v => '<li><span class="badge HIGH">' + v.count + '</span><span><b>' + esc(v.name) + '@' + esc(v.version) + '</b><br><small style="color:var(--muted)">' + esc(v.details.map(x => x.id + ' — ' + x.summary).join(' | ')) + '</small></span></li>').join('') + '</ul><div class="meta">' + esc(d.note) + '</div>' : '<div class="meta">Koi known vulnerability nahi mili ✅ (' + esc(d.source) + ')</div>') + '</div>';
+});
+
+// ---- operators (roles) inside Dashboard access ----
+const _loadAccess = loadAccess;
+loadAccess = async function () {
+  await _loadAccess();
+  try {
+    const st = await jget('/auth/status'); let ops = [];
+    if (st.role === 'admin') ops = await jget('/auth/operators');
+    const chain = st.auditChain || { ok: true };
+    $('acc-status').insertAdjacentHTML('beforeend', '<div class="meta" style="margin-top:12px">Tum: <b>' + esc(st.name) + ' (' + esc(st.role) + ')</b> · Audit chain: ' + (chain.ok ? '✅ intact' : '❌ <b>TAMPERED</b> at entry ' + chain.brokenAt + ' (' + esc(chain.why) + ')') + '</div>' +
+      (st.role === 'admin' ? '<h2 style="margin-top:16px">Operators (roles)</h2><div class="meta">viewer = sirf dekhe · analyst = dekhe + cases / scans / IP block · admin = sirf owner</div>' + (ops.length ? ops.map(o => '<div class="card row"><div><div class="name">' + esc(o.name) + ' <span class="badge LOW">' + esc(o.role) + '</span>' + (o.disabled ? ' <span class="meta">(disabled)</span>' : '') + '</div><div class="meta">last login ' + (o.lastLogin ? ago(o.lastLogin) : 'kabhi nahi') + '</div></div><div style="display:flex;gap:4px"><button class="ghost" data-id="' + esc(o.id) + '" data-w="' + (o.disabled ? 'enable' : 'disable') + '" onclick="opToggle(this.dataset.id,this.dataset.w)">' + (o.disabled ? 'Enable' : 'Disable') + '</button><button class="ghost" data-id="' + esc(o.id) + '" onclick="opDel(this.dataset.id)">✕</button></div></div>').join('') : '<div class="empty">Koi operator nahi.</div>') + '<div class="card"><div class="grid2"><div><label>Naam</label><input id="op-name" placeholder="Riya"></div><div><label>Role</label><select id="op-role"><option>analyst</option><option>viewer</option></select></div></div><button onclick="opAdd()">Operator banao</button><div id="op-code"></div></div>' : ''));
+  } catch (e) { /* not admin / not available */ }
+};
+const opAdd = guard(async () => { const o = await jsend('POST', '/auth/operators', { name: $('op-name').value, role: $('op-role').value }); $('op-code').innerHTML = '<div class="keybox">' + esc(o.code) + '</div><div class="meta">Ye access code sirf ABHI dikh raha hai. Operator dashboard link par <code>?code=…</code> se login karega. Code kisi aur ko mat do.</div>'; });
+const opToggle = guard(async (id, w) => { await jsend('POST', '/auth/operators/' + id + '/' + w); loadAccess(); });
+const opDel = guard(async (id) => { if (!confirm('Operator hata dein?')) return; const r = await authFetch(API + '/auth/operators/' + id, { method: 'DELETE' }); if (r.ok) loadAccess(); });
+
+load(); loadGithub(); setInterval(load, 15000); setInterval(loadGithub, 60000);
+</script>
+</body>
+</html>

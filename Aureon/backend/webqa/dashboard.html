@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Aureon WebQA</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, sans-serif; max-width: 820px; margin: 2rem auto; padding: 0 1rem; }
+  input[type=text], input[type=number] { font-size: 1rem; padding: 0.5rem; }
+  input[type=text] { width: 55%; } input[type=number] { width: 70px; }
+  button { font-size: 1rem; padding: 0.5rem 0.8rem; cursor: pointer; }
+  pre { background: #1115; padding: 1rem; border-radius: 8px; overflow-x: auto; white-space: pre-wrap; max-height: 60vh; }
+  .row { margin: 0.75rem 0; }
+  .page { border: 1px solid rgba(128,128,128,.3); border-radius: 8px; padding: 8px; margin: 6px 0; }
+  .bad { color: #d33; } .slow { color: #c90; } .ok { color: #2a7; }
+  img.shot { max-width: 160px; border-radius: 4px; vertical-align: middle; margin-left: 8px; }
+</style>
+</head>
+<body>
+  <h1>🧪 Aureon WebQA</h1>
+  <p>Authorized websites only — crawls same-origin pages, checks for errors, slow loads, and forms.</p>
+
+  <div class="row">
+    <input type="text" id="target" placeholder="https://example.com" />
+    Max pages: <input type="number" id="maxPages" value="15" />
+    Max depth: <input type="number" id="maxDepth" value="2" />
+  </div>
+  <div class="row">
+    <label><input type="checkbox" id="ack" /> I own this site or have explicit permission to test it</label>
+  </div>
+  <div class="row">
+    <button onclick="runCrawl()">Run Crawl</button>
+    <button onclick="downloadReport()">Download Markdown Report</button>
+  </div>
+
+  <div id="summary"></div>
+  <div id="pages"></div>
+  <pre id="out" style="display:none"></pre>
+
+<script>
+  function getBody() {
+    const url = document.getElementById('target').value.trim();
+    const authorized = document.getElementById('ack').checked;
+    if (!authorized) { alert('Please confirm you are authorized to test this site.'); return null; }
+    if (!url) { alert('Enter a URL first.'); return null; }
+    return { url, authorized, maxPages: Number(document.getElementById('maxPages').value) || 15, maxDepth: Number(document.getElementById('maxDepth').value) || 2 };
+  }
+
+  async function runCrawl() {
+    const body = getBody(); if (!body) return;
+    document.getElementById('summary').textContent = 'Crawling… this can take a minute.';
+    document.getElementById('pages').innerHTML = '';
+    try {
+      const res = await fetch('/api/webqa/crawl', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const data = await res.json();
+      if (!data.ok) { document.getElementById('summary').textContent = 'Error: ' + data.error; return; }
+      const r = data.result;
+      const broken = r.pages.filter(p => p.loadError || (p.status && p.status >= 400)).length;
+      const slow = r.pages.filter(p => p.loadMs > 4000).length;
+      const errs = r.pages.filter(p => p.consoleErrors.length).length;
+      document.getElementById('summary').innerHTML = `<b>${r.pagesCrawled}</b> pages crawled — <span class="bad">${broken} broken</span>, <span class="slow">${slow} slow</span>, ${errs} with console errors.`;
+      document.getElementById('pages').innerHTML = r.pages.map(p => `
+        <div class="page">
+          <div><b>${p.url}</b> ${p.screenshotB64 ? `<img class="shot" src="data:image/jpeg;base64,${p.screenshotB64}">` : ''}</div>
+          <div class="${p.loadError || (p.status >= 400) ? 'bad' : (p.loadMs > 4000 ? 'slow' : 'ok')}">
+            HTTP ${p.status ?? '?'} · ${p.loadMs}ms ${p.loadError ? '· ' + p.loadError : ''}
+          </div>
+          ${p.consoleErrors.length ? `<div class="bad">Console: ${p.consoleErrors.slice(0,3).join(' | ')}</div>` : ''}
+          ${p.formCount ? `<div>${p.formCount} form(s) found</div>` : ''}
+        </div>`).join('');
+    } catch (e) {
+      document.getElementById('summary').textContent = 'Error: ' + e.message;
+    }
+  }
+
+  async function downloadReport() {
+    const body = getBody(); if (!body) return;
+    const res = await fetch('/api/webqa/crawl/report', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!res.ok) { alert('Report generation failed.'); return; }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = 'webqa-report.md'; a.click();
+    URL.revokeObjectURL(url);
+  }
+</script>
+</body>
+</html>

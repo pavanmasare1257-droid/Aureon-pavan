@@ -1,0 +1,9 @@
+{
+  "name": "aureon-webqa",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Authorized website QA automation for Aureon",
+  "main": "routes.js",
+  "engines": { "node": ">=18" },
+  "dependencies": { "express": "^4.21.2", "playwright": "^1.48.0" }
+}

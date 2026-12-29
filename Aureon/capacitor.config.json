@@ -1,0 +1,9 @@
+{
+  "appId": "com.aureon.ai",
+  "appName": "Aureon AI",
+  "webDir": "www",
+  "backgroundColor": "#0B0B14",
+  "android": {
+    "backgroundColor": "#0B0B14"
+  }
+}
